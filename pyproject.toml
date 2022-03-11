@@ -55,6 +55,7 @@ zip_0233 = "zcash_test_vectors.zip_0233:main"
 ironwood_v6_tx_hash = "zcash_test_vectors.ironwood_v6_tx_hash:main"
 
 # Transaction format test vectors
+transaction_legacy = "zcash_test_vectors.transaction:legacy_test_vectors"
 transaction_v5 = "zcash_test_vectors.transaction:v5_test_vectors"
 
 # Transparent test vectors

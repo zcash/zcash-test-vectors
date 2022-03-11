@@ -128,6 +128,9 @@ def tv_option_int_rust(name, value, pad, file=sys.stdout):
     else:
         print('%s%s: None,' % (pad, name), file=file)
 
+def tv_bool_rust(name, value, pad, file=sys.stdout):
+    print('%s%s: %s,' % (pad, name, 'true' if value else 'false'), file=file)
+
 def tv_part_rust(name, value, config, indent=3, file=sys.stdout):
     if 'rust_fmt' in config:
         value = config['rust_fmt'](value)
@@ -151,6 +154,8 @@ def tv_part_rust(name, value, config, indent=3, file=sys.stdout):
         tv_bytes_rust(name, value, pad, file=file)
     elif config['rust_type'].startswith('Option<'):
         tv_option_int_rust(name, value, pad, file=file)
+    elif type(value) == bool:
+        tv_bool_rust(name, value, pad, file=file)
     elif type(value) == int:
         tv_int_rust(name, value, pad, file=file)
     elif type(value) == list:
