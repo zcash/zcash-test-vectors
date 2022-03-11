@@ -47,6 +47,13 @@ ZC_SAPLING_OUTPLAINTEXT_SIZE = ZC_JUBJUB_POINT_SIZE + ZC_JUBJUB_SCALAR_SIZE
 ZC_SAPLING_ENCCIPHERTEXT_SIZE = ZC_SAPLING_ENCPLAINTEXT_SIZE + NOTEENCRYPTION_AUTH_BYTES
 ZC_SAPLING_OUTCIPHERTEXT_SIZE = ZC_SAPLING_OUTPLAINTEXT_SIZE + NOTEENCRYPTION_AUTH_BYTES
 
+def signed_amount(rand):
+    valueRand = rand.u64()
+    if valueRand & 0x8000000000000000:
+        return (valueRand % (MAX_MONEY + 1)) - MAX_MONEY
+    else:
+        return valueRand % (MAX_MONEY + 1)
+
 # BN254 encoding of G1 elements. p[1] is big-endian.
 def pack_g1(p):
     return struct.pack('B', 0x02 | (1 if p[0] else 0)) + p[1]
@@ -342,7 +349,7 @@ class LegacyTransaction(object):
         self.nLockTime = rand.u32()
         self.nExpiryHeight = rand.u32() % TX_EXPIRY_HEIGHT_THRESHOLD
         if self.nVersion >= SAPLING_TX_VERSION:
-            self.valueBalance = rand.u64() % (MAX_MONEY + 1)
+            self.valueBalance = signed_amount(rand)
 
         self.vShieldedSpends = []
         self.vShieldedOutputs = []
@@ -395,7 +402,7 @@ class LegacyTransaction(object):
             ret += struct.pack('<I', self.nExpiryHeight)
 
         if isSaplingV4:
-            ret += struct.pack('<Q', self.valueBalance)
+            ret += struct.pack('<q', self.valueBalance)
             ret += write_compact_size(len(self.vShieldedSpends))
             for desc in self.vShieldedSpends:
                 ret += bytes(desc)
@@ -484,7 +491,7 @@ class TransactionV5(object):
             # or a negative valueBalanceSapling if there are no outputs (this is not enforced
             # as a separate consensus rule but it holds under the assumption of soundness
             # of the spend and output circuits).
-            valueBalanceSapling = rand.u64() % (MAX_MONEY + 1)
+            valueBalanceSapling = signed_amount(rand)
             if len(self.vSpendsSapling) == 0:
                 valueBalanceSapling = min(0, valueBalanceSapling)
             if len(self.vOutputsSapling) == 0:
@@ -508,7 +515,7 @@ class TransactionV5(object):
             if is_coinbase:
                 # set enableSpendsOrchard = 0
                 self.flagsOrchard &= 2
-            self.valueBalanceOrchard = rand.u64() % (MAX_MONEY + 1)
+            self.valueBalanceOrchard = signed_amount(rand)
             self.anchorOrchard = PallasBase(leos2ip(rand.b(32)))
             self.proofsOrchard = rand.b(rand.u8() + 32) # Proof will always contain at least one element
             self.bindingSigOrchard = RedPallasSignature(rand)
@@ -596,7 +603,7 @@ class TransactionV5(object):
             for desc in self.vActionsOrchard:
                 ret += bytes(desc) # Excludes spendAuthSig
             ret += struct.pack('B', self.flagsOrchard)
-            ret += struct.pack('<Q', self.valueBalanceOrchard)
+            ret += struct.pack('<q', self.valueBalanceOrchard)
             ret += bytes(self.anchorOrchard)
             ret += write_compact_size(len(self.proofsOrchard))
             ret += self.proofsOrchard
