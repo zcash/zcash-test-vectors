@@ -27,6 +27,11 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
+      - name: Test ZIP 248 generation and failure paths
+        run: |
+          uv run python -m unittest discover -s tests
+          uv run python -O -m unittest discover -s tests
+
       - name: Regenerate test vectors
         run: ./regenerate.sh all all
 
