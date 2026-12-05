@@ -336,7 +336,10 @@ class LegacyTransaction(object):
             self.nVersion = SAPLING_TX_VERSION
         else:
             self.fOverwintered = False
-            self.nVersion = rand.u32() & ((1 << 31) - 1)
+            if version in (1, 2):
+                self.nVersion = version
+            else:
+                self.nVersion = max(1, rand.u32() & ((1 << 31) - 1))
 
         self.vin = []
         for i in range(rand.i8() % 3):
