@@ -337,7 +337,7 @@ def orchard_actions_noncompact_digest(actions, personalizations=ORCHARD_PERSONAL
 def header_digest(tx):
     digest = blake2b(digest_size=32, person=b'ZTxIdHeadersHash')
 
-    digest.update(struct.pack('<I', tx.version_bytes()))
+    digest.update(struct.pack('<I', tx.version_field()))
     digest.update(struct.pack('<I', tx.nVersionGroupId))
     digest.update(struct.pack('<I', tx.nConsensusBranchId))
     digest.update(struct.pack('<I', tx.nLockTime))

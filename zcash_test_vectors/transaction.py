@@ -370,12 +370,12 @@ class LegacyTransaction(object):
         if self.nVersion >= SAPLING_TX_VERSION:
             self.bindingSig = rand.b(64) # Invalid
 
-    def version_bytes(self):
+    def version_field(self):
         return self.nVersion | (1 << 31 if self.fOverwintered else 0)
 
     def __bytes__(self):
         ret = b''
-        ret += struct.pack('<I', self.version_bytes())
+        ret += struct.pack('<I', self.version_field())
         if self.fOverwintered:
             ret += struct.pack('<I', self.nVersionGroupId)
 
@@ -524,14 +524,13 @@ class TransactionV5(object):
             # v^balanceOrchard is defined to be 0.
             self.valueBalanceOrchard = 0
 
-    def version_bytes(self):
+    def version_field(self):
         return NU5_TX_VERSION | (1 << 31)
 
     def is_coinbase(self):
         # <https://github.com/zcash/zcash/blob/d8c818bfa507adb845e527f5beb38345c490b330/src/primitives/transaction.h#L969-L972>
         return len(self.vin) == 1 and bytes(self.vin[0].prevout.txid) == b'\x00'*32 and self.vin[0].prevout.n == 0xFFFFFFFF
 
-    # TODO: Update ZIP 225 to document endianness
     def __bytes__(self):
         ret = b''
 
@@ -546,7 +545,7 @@ class TransactionV5(object):
         ret = b''
 
         # Common Transaction Fields
-        ret += struct.pack('<I', self.version_bytes())
+        ret += struct.pack('<I', self.version_field())
         ret += struct.pack('<I', self.nVersionGroupId)
         ret += struct.pack('<I', self.nConsensusBranchId)
         ret += struct.pack('<I', self.nLockTime)
@@ -698,7 +697,7 @@ class IronwoodTransactionV6(TransactionV5):
             setattr(self, 'proofs%s' % name, rand.b(proof_size))
             setattr(self, 'bindingSig%s' % name, RedPallasSignature(rand))
 
-    def version_bytes(self):
+    def version_field(self):
         return V6_TX_VERSION | (1 << 31)
 
     def __bytes__(self):
@@ -715,7 +714,7 @@ class IronwoodTransactionV6(TransactionV5):
     def header_bytes(self):
         ret = b''
 
-        ret += struct.pack('<I', self.version_bytes())
+        ret += struct.pack('<I', self.version_field())
         ret += struct.pack('<I', self.nVersionGroupId)
         ret += struct.pack('<I', self.nConsensusBranchId)
         ret += struct.pack('<I', self.nLockTime)
