@@ -56,6 +56,7 @@ ironwood_v6_tx_hash = "zcash_test_vectors.ironwood_v6_tx_hash:main"
 
 # Transparent test vectors
 bip_0032 = "zcash_test_vectors.transparent.bip_0032:main"
+zip_0048 = "zcash_test_vectors.transparent.zip_0048:main"
 zip_0316 = "zcash_test_vectors.transparent.zip_0316:main"
 zip_0320 = "zcash_test_vectors.transparent.zip_0320:main"
 
