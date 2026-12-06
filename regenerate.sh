@@ -29,6 +29,8 @@ case "$2" in
         sapling_signatures
         sapling_zip32
         sapling_zip32_hard
+        transaction_legacy
+        transaction_v5
         unified_address
         unified_address_r2
         unified_full_viewing_keys
