@@ -4,7 +4,7 @@ import sys; assert sys.version_info[0] >= 3, "Python 3 required."
 # ZIP 248 negative vectors: v7 transactions that must be rejected.
 #
 # Each vector starts from a well-formed transaction built by zip_0248_tx and
-# targets a rule of ZIP 248 (zcash/zips main, 7fa11e4). `stage` says which kind
+# targets a rule of ZIP 248 (zcash/zips main, d9a4404). `stage` says which kind
 # of rule it is:
 #
 # - `parse`: a rule on the common header or envelope. Every parser must reject
@@ -77,9 +77,12 @@ class Raw(object):
         m.sort(key=lambda e: e[0])
 
 
-def coinbase_effecting(height, subsidy, lockbox, coinbase_data, signals, poll_digest):
+def coinbase_effecting(height, subsidy, deposits, coinbase_data, signals, poll_digest):
     """Coinbase effecting data without CoinbaseBundle's checks."""
-    ret = struct.pack('<IQQ', height, subsidy, lockbox)
+    ret = struct.pack('<IQ', height, subsidy)
+    ret += write_compact_size(len(deposits))
+    ret += b''.join(write_compact_size(lockbox_id) + struct.pack('<Q', value)
+                    for (lockbox_id, value) in deposits)
     ret += write_compact_size(len(coinbase_data)) + coinbase_data
     ret += write_compact_size(len(signals))
     ret += b''.join(bytes([code, level]) for (code, level) in signals)
@@ -109,7 +112,7 @@ def vectors(rand):
     def O():
         return shielded_tx(rand, 10000, orchard=(2, 0b011, 10000))
     def CB(n_signals=2):
-        return coinbase_tx(rand, 3500000, fees=10000, n_outputs=1, lockbox_fraction=12, n_signals=n_signals)
+        return coinbase_tx(rand, 3500000, fees=10000, n_outputs=1, lockboxes=[(0, 12)], n_signals=n_signals)
 
     # Header
 
@@ -280,23 +283,47 @@ def vectors(rand):
     sigs = [(3, 1), (9, 2)]
     case('coinbase_signals_descending', 'bundle_parse',
          'Coinbase Effecting Data: signal codes strictly ascending',
-         cb_with(coinbase_effecting(3500000, 156250000, 0, b'', list(reversed(sigs)), b'\x11' * 16)),
+         cb_with(coinbase_effecting(3500000, 156250000, [], b'', list(reversed(sigs)), b'\x11' * 16)),
          required_bundle_types=(COINBASE,))
 
     case('coinbase_signals_duplicate', 'bundle_parse',
          'Coinbase Effecting Data: signal codes strictly ascending (repeated code)',
-         cb_with(coinbase_effecting(3500000, 156250000, 0, b'', [(3, 1), (3, 2)], b'\x11' * 16)),
+         cb_with(coinbase_effecting(3500000, 156250000, [], b'', [(3, 1), (3, 2)], b'\x11' * 16)),
          required_bundle_types=(COINBASE,))
 
     case('coinbase_poll_digest_without_signals', 'bundle_parse',
          'Coinbase Effecting Data: pollDigest is present iff there are signals',
-         cb_with(coinbase_effecting(3500000, 156250000, 0, b'', [], b'\x11' * 16)),
+         cb_with(coinbase_effecting(3500000, 156250000, [], b'', [], b'\x11' * 16)),
          required_bundle_types=(COINBASE,))
 
     case('coinbase_data_too_long', 'bundle_parse',
          'Coinbase Effecting Data: coinbaseData is at most 94 bytes',
-         cb_with(coinbase_effecting(3500000, 156250000, 0, b'\x00' * 95, [], None)),
+         cb_with(coinbase_effecting(3500000, 156250000, [], b'\x00' * 95, [], None)),
          required_bundle_types=(COINBASE,))
+
+    case('coinbase_lockbox_ids_descending', 'bundle_parse',
+         'Coinbase Effecting Data: lockboxId fields strictly ascending',
+         cb_with(coinbase_effecting(3500000, 156250000, [(1, 12500000), (0, 18750000)], b'', [], None)),
+         required_bundle_types=(COINBASE,))
+
+    case('coinbase_lockbox_ids_duplicate', 'bundle_parse',
+         'Coinbase Effecting Data: lockboxId fields strictly ascending (repeated identifier)',
+         cb_with(coinbase_effecting(3500000, 156250000, [(0, 9375000), (0, 9375000)], b'', [], None)),
+         required_bundle_types=(COINBASE,))
+
+    case('coinbase_lockbox_zero_deposit', 'bundle_parse',
+         'Coinbase Effecting Data: a zero-value deposit is elided from mLockboxDeposits',
+         cb_with(coinbase_effecting(3500000, 156250000, [(0, 0)], b'', [], None)),
+         required_bundle_types=(COINBASE,))
+
+    case('coinbase_lockbox_deposits_exceed_subsidy', 'bundle_parse',
+         'Coinbase Effecting Data: the deposits total at most blockSubsidy',
+         cb_with(coinbase_effecting(3500000, 156250000, [(0, 100000000), (1, 56250001)], b'', [], None)),
+         required_bundle_types=(COINBASE,))
+
+    case('coinbase_lockbox_unassigned', 'consensus',
+         'Cross-bundle and chain-context rules: every lockboxId is assigned in the Lockbox Identifier Registry',
+         cb_with(coinbase_effecting(3500000, 156250000, [(0, 18750000), (2, 12500000)], b'', [], None)))
 
     # A coinbase whose transparent bundle spends an input; the output grows to keep the balance.
     tx = CB(0); r = Raw(tx)

@@ -3,7 +3,7 @@ import sys; assert sys.version_info[0] >= 3, "Python 3 required."
 
 # ZIP 248 (v7 extensible transaction format) test vectors.
 #
-# Follows the ZIP text (zcash/zips main, 7fa11e4, after zcash/zips#1497),
+# Follows the ZIP text (zcash/zips main, d9a4404, after zcash/zips#1502),
 # using the shared ZIP 248 shielded effects digest helpers. Covers the envelope,
 # value pool deltas, transparent, coinbase, Sapling, Orchard and Ironwood bundles, the txid and
 # auth digests, and variant 0 signature digests for every signature.
@@ -30,9 +30,9 @@ from .zc_utils import write_compact_size
 from .zip_0248 import legacy_transparent_children, orchard_effects_fields, sapling_effects_fields
 
 
-# Placeholder identifiers, as used by zcash/librustzcash#2271. They are not
-# assigned, and are deliberately outside the range of real branch IDs.
-V7_CONSENSUS_BRANCH_ID = 0xFFFF_FFFB
+# The NU8 branch ID, and the placeholder v7 version group ID that
+# zcash/librustzcash still uses; no ZIP assigns it yet.
+V7_CONSENSUS_BRANCH_ID = 0x42E1_3092
 V7_VERSION_GROUP_ID = 0x6E75_5F38
 V7_TX_VERSION = 7
 
@@ -154,16 +154,19 @@ class TransparentBundle(object):
 # Coinbase bundle
 
 class CoinbaseBundle(object):
-    def __init__(self, block_height, block_subsidy, lockbox_value, coinbase_data, miner_signals, poll_digest):
+    def __init__(self, block_height, block_subsidy, lockbox_deposits, coinbase_data, miner_signals, poll_digest):
         assert 1 <= block_height < 2**32
-        assert 0 <= lockbox_value <= block_subsidy
+        ids = [lockbox_id for (lockbox_id, _) in lockbox_deposits]
+        assert ids == sorted(set(ids))
+        assert all(1 <= value <= MAX_MONEY for (_, value) in lockbox_deposits)
+        assert sum(value for (_, value) in lockbox_deposits) <= block_subsidy
         assert len(coinbase_data) <= 94
         codes = [code for (code, _) in miner_signals]
         assert codes == sorted(set(codes))
         assert (poll_digest is not None) == (len(miner_signals) > 0)
         self.blockHeight = block_height
         self.blockSubsidy = block_subsidy
-        self.lockboxValue = lockbox_value
+        self.mLockboxDeposits = lockbox_deposits
         self.coinbaseData = coinbase_data
         self.vMinerSignals = miner_signals
         self.pollDigest = poll_digest
@@ -172,7 +175,9 @@ class CoinbaseBundle(object):
     def effecting(self):
         ret = struct.pack('<I', self.blockHeight)
         ret += struct.pack('<Q', self.blockSubsidy)
-        ret += struct.pack('<Q', self.lockboxValue)
+        ret += write_compact_size(len(self.mLockboxDeposits))
+        ret += b''.join(write_compact_size(lockbox_id) + struct.pack('<Q', value)
+                        for (lockbox_id, value) in self.mLockboxDeposits)
         ret += write_compact_size(len(self.coinbaseData)) + self.coinbaseData
         ret += write_compact_size(len(self.vMinerSignals))
         ret += b''.join(bytes([code, level]) for (code, level) in self.vMinerSignals)
@@ -486,10 +491,12 @@ def transparent_tx(rand, n_inputs, n_outputs, fee, zip233_amount=0):
     return TransactionV7(rand.u32() % 500000000, transparent=bundle, fee=fee, zip233_amount=zip233_amount)
 
 
-def coinbase_tx(rand, height, fees, n_outputs, lockbox_fraction, n_signals, shielded=()):
-    """shielded: (bundle_type, count) pairs; outputs only, as a coinbase cannot spend."""
+def coinbase_tx(rand, height, fees, n_outputs, lockboxes, n_signals, shielded=()):
+    """lockboxes: (lockbox identifier, percentage of the subsidy) pairs.
+    shielded: (bundle_type, count) pairs; outputs only, as a coinbase cannot spend."""
     subsidy = 156250000
-    lockbox = subsidy * lockbox_fraction // 100
+    deposits = [(lockbox_id, subsidy * percent // 100) for (lockbox_id, percent) in lockboxes]
+    lockbox = sum(value for (_, value) in deposits)
     # ZIP 235: 60% of fees are removed from circulation.
     nsm_fee_contribution = fees * 6 // 10
     coinbase_delta = subsidy - lockbox - nsm_fee_contribution
@@ -497,7 +504,7 @@ def coinbase_tx(rand, height, fees, n_outputs, lockbox_fraction, n_signals, shie
     signals = [(code, rand.u8()) for code in sorted(rand.u8() for _ in range(n_signals))]
     signals = list(dict(signals).items())
     bundle = CoinbaseBundle(
-        height, subsidy, lockbox, rand.b(rand.u8() % 95),
+        height, subsidy, deposits, rand.b(rand.u8() % 95),
         signals, rand.b(16) if signals else None,
     )
     amounts = random_amounts(rand, out_total, n_outputs + len(shielded))
@@ -568,9 +575,9 @@ def main():
         ('transparent_2in_3out', transparent_tx(rand, 2, 3, fee=15000)),
         ('transparent_1in_0out_burn', transparent_tx(rand, 1, 0, fee=10000, zip233_amount=50000)),
         ('transparent_1in_1out_burn', transparent_tx(rand, 1, 1, fee=10000, zip233_amount=1)),
-        ('coinbase_no_signals', coinbase_tx(rand, 3500000, fees=0, n_outputs=1, lockbox_fraction=0, n_signals=0)),
-        ('coinbase_fees_lockbox', coinbase_tx(rand, 3500001, fees=123456, n_outputs=2, lockbox_fraction=12, n_signals=0)),
-        ('coinbase_signals', coinbase_tx(rand, 3500002, fees=10000, n_outputs=3, lockbox_fraction=12, n_signals=3)),
+        ('coinbase_no_signals', coinbase_tx(rand, 3500000, fees=0, n_outputs=1, lockboxes=[], n_signals=0)),
+        ('coinbase_fees_lockbox', coinbase_tx(rand, 3500001, fees=123456, n_outputs=2, lockboxes=[(0, 12)], n_signals=0)),
+        ('coinbase_signals', coinbase_tx(rand, 3500002, fees=10000, n_outputs=3, lockboxes=[(0, 12), (1, 8)], n_signals=3)),
         ('sapling_1spend_2out', shielded_tx(rand, 10000, sapling=(1, 2, 10000))),
         ('sapling_shield_0spend_1out', shielded_tx(rand, 10000, n_t_in=1, sapling=(0, 1, -50000))),
         ('sapling_unshield_2spend_0out', shielded_tx(rand, 10000, n_t_out=1, sapling=(2, 0, 80000))),
@@ -579,7 +586,7 @@ def main():
         ('orchard_to_ironwood', shielded_tx(rand, 10000, orchard=(1, 0b001, 1000000), ironwood=(1, 0b010, -990000))),
         ('all_pools', shielded_tx(rand, 15000, n_t_in=1, n_t_out=1, sapling=(1, 1, 20000),
                                   orchard=(1, 0b011, 5000), ironwood=(2, 0b111, 30000))),
-        ('coinbase_shielded_outputs', coinbase_tx(rand, 3500003, fees=25000, n_outputs=1, lockbox_fraction=12,
+        ('coinbase_shielded_outputs', coinbase_tx(rand, 3500003, fees=25000, n_outputs=1, lockboxes=[(0, 12)],
                                                   n_signals=0, shielded=((SAPLING, 1), (IRONWOOD, 2)))),
     ]
 

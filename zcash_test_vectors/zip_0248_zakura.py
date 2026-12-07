@@ -41,8 +41,14 @@ def encode(oracle, header, deltas, effects, auths):
     )
 
 
+def lockbox_deposits(oracle, value):
+    """Encode one legacy lockbox value as `mLockboxDeposits` into lockbox identifier 0."""
+    return oracle.cs(1) + oracle.cs(0) + struct.pack("<Q", value) if value else oracle.cs(0)
+
+
 def bridge(oracle, tx):
-    """Relocate lock time for transparent inputs and substitute local identifiers.
+    """Relocate lock time for transparent inputs, map the coinbase lockbox value to
+    `mLockboxDeposits`, and substitute local identifiers.
 
     Without transparent inputs, the old lock time has no effect and is omitted.
     """
@@ -52,13 +58,16 @@ def bridge(oracle, tx):
     for t, v, payload in effects:
         if t == 0 and oracle.transparent_effects(payload)[0]:
             payload += struct.pack("<I", lock_time)
+        if t == 1:
+            (lockbox,) = struct.unpack("<Q", payload[12:20])
+            payload = payload[:12] + lockbox_deposits(oracle, lockbox) + payload[20:]
         adapted.append((t, v, payload))
     header = struct.pack("<IIII", version, VERSION_GROUP_ID, BRANCH_ID, expiry)
     return encode(oracle, header, deltas, adapted, auths)
 
 
 def current_draft_oracle():
-    """Apply only lock-time relocation and the corresponding hash personalizations."""
+    """Apply lock-time relocation, `mLockboxDeposits` and the corresponding hash personalizations."""
     oracle = load_oracle()
     old_parse = oracle.parse
     old_transparent = oracle.transparent_effects
@@ -88,7 +97,32 @@ def current_draft_oracle():
             person = b"ZTxIdHeadersH_v7"
         return old_hash(person, data)
 
+    def coinbase_digest(payload, check_values=False):
+        r = oracle.R(payload)
+        height = r.u32()
+        subsidy = r.u64()
+        deposits = [(r.cs(), r.u64()) for _ in range(r.cs())]
+        data = r.take(r.cs())
+        n = r.cs()
+        signals = r.take(2 * n)
+        poll = r.take(16) if n > 0 else b""
+        r.done()
+        if check_values:
+            ids = [i for i, _ in deposits]
+            assert ids == sorted(set(ids)), "lockbox identifiers do not strictly ascend"
+            assert all(1 <= value <= 21_000_000 * 100_000_000 for _, value in deposits)
+            total = sum(value for _, value in deposits)
+            assert 1 <= height <= 499999999 and total <= subsidy and len(data) <= 94
+            codes = signals[0::2]
+            assert all(codes[i] < codes[i + 1] for i in range(len(codes) - 1))
+        preimage = (struct.pack("<I", height) + struct.pack("<Q", subsidy)
+                    + oracle.cs(len(deposits))
+                    + b"".join(oracle.cs(i) + struct.pack("<Q", value) for i, value in deposits)
+                    + oracle.cs(len(data)) + data + oracle.cs(n) + signals + poll)
+        return old_hash(b"ZTxIdCoinbasHash", preimage)
+
     oracle.parse = parse
+    oracle.coinbase_effects_digest = coinbase_digest
     oracle.transparent_effects = transparent
     oracle.transparent_effects_digest = transparent_digest
     oracle.H = hash_current

@@ -27,6 +27,10 @@ BUNDLE_PARSE_TYPES = {
     "coinbase_signals_duplicate": 1,
     "coinbase_poll_digest_without_signals": 1,
     "coinbase_data_too_long": 1,
+    "coinbase_lockbox_ids_descending": 1,
+    "coinbase_lockbox_ids_duplicate": 1,
+    "coinbase_lockbox_zero_deposit": 1,
+    "coinbase_lockbox_deposits_exceed_subsidy": 1,
 }
 
 
@@ -65,7 +69,7 @@ class Zip248InvalidTests(unittest.TestCase):
     def test_rejection_stage_inventory(self):
         self.assertEqual(
             Counter(v["stage"] for v in self.vectors),
-            {"parse": 14, "bundle_parse": 15, "consensus": 13},
+            {"parse": 14, "bundle_parse": 19, "consensus": 14},
         )
         names = [v["name"] for v in self.vectors]
         self.assertEqual(len(names), len(set(names)))
