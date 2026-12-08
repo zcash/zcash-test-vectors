@@ -27,7 +27,7 @@ from .transaction import (
 )
 from .utils import leos2ip
 from .zc_utils import write_compact_size
-from .zip_0248 import orchard_effects_fields, sapling_effects_fields, transparent_effects
+from .zip_0248 import legacy_transparent_children, orchard_effects_fields, sapling_effects_fields
 
 
 # Placeholder identifiers, as used by zcash/librustzcash#2271. They are not
@@ -125,11 +125,15 @@ class TransparentBundle(object):
 
     # T.3.0
     def effects_digest(self):
-        return bytes(transparent_effects(
+        # The complete-transaction fixture uses the pre-PQ transparent encoding.
+        children = legacy_transparent_children(
             [(bytes(i.prevout), i.nSequence) for i in self.inputs],
             [(o.value, o.scriptPubKey.raw()) for o in self.outputs],
-            self.lock_time,
-        ))
+        )
+        return blake2b_256(
+            b'ZTxIdTranspaH_v7',
+            children + (struct.pack('<I', self.lock_time) if self.inputs else b''),
+        )
 
     # A.1.0
     def auth_digest(self):

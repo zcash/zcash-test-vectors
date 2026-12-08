@@ -2,7 +2,7 @@
 
 Code to generate test vectors for various parts of Zcash.
 
-Experimental ZIP 248 fixtures and their pinned draft/provisional identifiers are
+ZIP 248 digest fixtures and their pinned specification revision are
 documented in [zip_0248.md](zip_0248.md). The preserved Zakura reference and its
 explicit draft adaptation are documented in [zip_0248_zakura.md](zip_0248_zakura.md).
 `zip_0248_tx` generates complete v7 transactions using shared ZIP 248 digest helpers,
