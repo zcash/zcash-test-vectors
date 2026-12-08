@@ -48,7 +48,7 @@ class Zip248InvalidTests(unittest.TestCase):
 
     def parse_envelope(self, tx):
         header, branch, deltas, effects, auths = self.oracle.parse(tx)
-        self.assertEqual(header[:8], struct.pack("<II", 0x80000007, 0x6E755F38))
+        self.assertEqual(header[:8], struct.pack("<II", 0x80000007, 0x8787A320))
         variants = {}
         for entries in (deltas, effects, auths):
             types = [kind for kind, _, _ in entries]

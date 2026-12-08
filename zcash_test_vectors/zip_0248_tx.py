@@ -30,10 +30,9 @@ from .zc_utils import write_compact_size
 from .zip_0248 import legacy_transparent_children, orchard_effects_fields, sapling_effects_fields
 
 
-# The NU8 branch ID, and the placeholder v7 version group ID that
-# zcash/librustzcash still uses; no ZIP assigns it yet.
+# The NU8 branch ID, and the v7 version group ID that ZIP 248 assigns.
 V7_CONSENSUS_BRANCH_ID = 0x42E1_3092
-V7_VERSION_GROUP_ID = 0x6E75_5F38
+V7_VERSION_GROUP_ID = 0x8787_A320
 V7_TX_VERSION = 7
 
 # v7 bundle type registry (variant 0 for all).
