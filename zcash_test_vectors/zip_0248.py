@@ -136,6 +136,11 @@ def pq_coin(value, commitment, scheme=1):
     return le(value, 8, signed=True) + bytes([0, scheme]) + commitment
 
 
+def pq_context(prevout, coin, sequence, index):
+    """P.1–P.8: signature context for an input at its PQ-list index."""
+    return b"ZTxPqSigContext_" + prevout + coin + le(sequence, 4) + le(index, 2)
+
+
 def pq_effects_digest(inputs, outputs):
     """T.3.0d: separate count-prefixed PQ input and output lists."""
     return h(
@@ -388,7 +393,7 @@ def mixed_pq_fixture():
     legacy = legacy_prevout + le(3000, 8, signed=True) + vector(b"") + le(legacy_sequence, 4)
     contexts = [("legacy-signature", 0, legacy + le(0, 2))]
     for index, ((prevout, sequence), coin) in enumerate(zip(pq_inputs, coins)):
-        context = b"ZTxPqSigContext_" + prevout + coin + le(sequence, 4) + le(index, 2)
+        context = pq_context(prevout, coin, sequence, index)
         contexts.append((f"pq-signature-{index}", 0, context))
     contexts.extend((f"binding-{kind}", kind, b"") for kind in (2, 3, 4))
     nodes.update(signature_vectors(nodes["txid"], [3000], [b""], contexts, pq_coins=coins))

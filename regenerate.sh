@@ -49,6 +49,7 @@ case "$2" in
         zip_0244
         zip_0248
         zip_0248_zakura
+        zip_0248_pq
         zip_0248_tx
         zip_0248_invalid
         zip_0316

@@ -5,6 +5,8 @@ Code to generate test vectors for various parts of Zcash.
 ZIP 248 digest fixtures and their pinned specification revision are
 documented in [zip_0248.md](zip_0248.md). The preserved Zakura reference and its
 explicit draft adaptation are documented in [zip_0248_zakura.md](zip_0248_zakura.md).
+The independent Zakura PQ corpus and its complete signing messages are documented in
+[zip_0248_pq.md](zip_0248_pq.md).
 `zip_0248_tx` generates complete v7 transactions using shared ZIP 248 digest helpers,
 with their txid, auth digest and every signature digest, and `zip_0248_invalid`
 generates v7 transactions that must be rejected; both are described at the top
