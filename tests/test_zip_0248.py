@@ -24,6 +24,7 @@ class Zip248VectorsTests(unittest.TestCase):
                 **vectors.EXPECTED,
                 **vectors.PREIMAGE_EXPECTED,
                 **vectors.NULL_PREVOUT_EXPECTED,
+                **vectors.PQ_EXPECTED,
                 **{f"signature-mixed.{name}": digest
                    for name, digest in vectors.SIGNATURE_EXPECTED.items()},
             },
@@ -67,6 +68,7 @@ class Zip248VectorsTests(unittest.TestCase):
             vectors.h(b"ZTxIdPrevoutHash", prevout)
             + vectors.h(b"ZTxIdSequencHash", vectors.le(sequence, 4))
             + vectors.h(b"ZTxIdOutputsHash", vectors.le(1000, 8) + b"\x01\x51")
+            + vectors.h(b"ZTxIdPqTrnspHash", b"\x00\x00")
             + vectors.le(lock_time, 4),
         )
         self.assertEqual(vectors.transparent_effects(inputs, outputs, lock_time), expected)
@@ -75,6 +77,29 @@ class Zip248VectorsTests(unittest.TestCase):
             vectors.transparent_effects([], outputs, lock_time),
             vectors.transparent_effects([], outputs, 0),
         )
+        pq_only = vectors.transparent_effects([], [], lock_time, pq_inputs=[(prevout, sequence)])
+        self.assertEqual(
+            pq_only.preimage,
+            vectors.h(b"ZTxIdPrevoutHash") + vectors.h(b"ZTxIdSequencHash")
+            + vectors.h(b"ZTxIdOutputsHash")
+            + vectors.h(b"ZTxIdPqTrnspHash", b"\x01" + prevout + vectors.le(sequence, 4) + b"\x00")
+            + vectors.le(lock_time, 4),
+        )
+
+    def test_every_variant_zero_signer_commits_to_spent_pq_coins(self):
+        fixtures = vectors.generate()
+        spent_start = 1 + 3 * vectors.HASH_SIZE
+        spent_end = spent_start + vectors.HASH_SIZE
+        empty = fixtures["signature-no-inputs"]["sapling-binding"]
+        self.assertEqual(
+            empty.preimage[spent_start:spent_end].hex(),
+            "a75ca9c4c29a38765ce37eeae16602daa650c1b1e89c2b08373602761da37aa9",
+        )
+        mixed = fixtures["pq-mixed"]
+        for name in ("legacy-signature", "pq-signature-0", "pq-signature-1",
+                     "binding-2", "binding-3", "binding-4"):
+            with self.subTest(name=name):
+                self.assertEqual(mixed[name].preimage[spent_start:spent_end], mixed["pq-spent"])
 
     def test_named_mismatch_is_not_an_assert(self):
         # This validation must also run with Python's -O optimization.
@@ -83,7 +108,7 @@ class Zip248VectorsTests(unittest.TestCase):
 
     def test_named_output_inventory(self):
         nodes = vectors.checked_nodes(vectors.generate())
-        self.assertEqual(len(nodes), 151)
+        self.assertEqual(len(nodes), 170)
         self.assertEqual(len({node["name"] for node in nodes}), len(nodes))
         self.assertTrue(all(len(node["digest"]) == vectors.HASH_SIZE for node in nodes))
         frozen = json.loads((Path(vectors.__file__).parent.parent /

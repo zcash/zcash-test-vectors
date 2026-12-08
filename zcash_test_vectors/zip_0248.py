@@ -15,12 +15,12 @@ from .zc_utils import write_compact_size
 # ZIP 248 draft revision defining the digest encodings implemented below.
 SPEC = (
     "https://raw.githubusercontent.com/zcash/zips/"
-    "c235d3fd6bf735ad6d7aacf015167c25a6660207/zips/zip-0248.rst"
+    "a63a018340c2b7fd0c5e8022f6dc3603951764a8/zips/zip-0248.rst"
 )
-# Provisional identifiers and header fields used by the Rust fixtures.
+# Assigned V7 identifiers and common fixture header fields.
 VERSION = 0x80000007
-VERSION_GROUP_ID = 0x6E755F38
-BRANCH_ID = 0xFFFFFFFB
+VERSION_GROUP_ID = 0x8787A320
+BRANCH_ID = 0x42E13092
 LOCK_TIME = 0
 EXPIRY_HEIGHT = 100
 # Fixed byte widths from the bundle definitions.
@@ -119,25 +119,53 @@ def outpoint(byte, index):
     return repeat(byte) + le(index, 4)
 
 
-def transparent_effects(inputs, outputs, lock_time=LOCK_TIME):
-    """T.3.0: child digests followed by lock time iff inputs are present."""
+def legacy_transparent_children(inputs, outputs):
+    """T.3.0a–c: the three legacy transparent child digests."""
     return h(
-        b"ZTxIdTranspaH_v7",
-        h(b"ZTxIdPrevoutHash", b"".join(prevout for prevout, _ in inputs))
-        + h(b"ZTxIdSequencHash", b"".join(le(seq, 4) for _, seq in inputs))
-        + h(
-            b"ZTxIdOutputsHash",
-            b"".join(le(value, 8, signed=True) + vector(script)
-                     for value, script in outputs),
-        ) + (le(lock_time, 4) if inputs else b""),
+        b"ZTxIdPrevoutHash", b"".join(prevout for prevout, _ in inputs)
+    ) + h(b"ZTxIdSequencHash", b"".join(le(seq, 4) for _, seq in inputs)) + h(
+        b"ZTxIdOutputsHash",
+        b"".join(le(value, 8, signed=True) + vector(script) for value, script in outputs),
     )
 
 
-def transparent_auth(scripts):
-    """A.1.0: per-input sighashInfo followed by length-prefixed scriptSig."""
+def pq_coin(value, commitment, scheme=1):
+    """Format-0 PQ output/spent coin encoding."""
+    if len(commitment) != HASH_SIZE:
+        raise ValueError("format-0 commitment must be 32 bytes")
+    return le(value, 8, signed=True) + bytes([0, scheme]) + commitment
+
+
+def pq_effects_digest(inputs, outputs):
+    """T.3.0d: separate count-prefixed PQ input and output lists."""
+    return h(
+        b"ZTxIdPqTrnspHash",
+        compact_size(len(inputs))
+        + b"".join(prevout + le(sequence, 4) for prevout, sequence in inputs)
+        + compact_size(len(outputs)) + b"".join(outputs),
+    )
+
+
+def transparent_effects(inputs, outputs, lock_time=LOCK_TIME, *, pq_inputs=(), pq_outputs=()):
+    """T.3.0: four child digests followed by lock time iff either input list is present."""
+    return h(
+        b"ZTxIdTranspaH_v7",
+        legacy_transparent_children(inputs, outputs)
+        + pq_effects_digest(pq_inputs, pq_outputs)
+        + (le(lock_time, 4) if inputs or pq_inputs else b""),
+    )
+
+
+def pq_auth_digest(scripts):
+    """A.1.0c: the PQ authorizing records without a count prefix."""
+    return h(b"ZTxAuthPqTrnHash", b"".join(SIGHASH_INFO + vector(s) for s in scripts))
+
+
+def transparent_auth(scripts, *, pq_scripts=()):
+    """A.1.0: legacy authorizing records followed by the PQ child digest."""
     return h(
         b"ZTxAuthTransHash",
-        b"".join(SIGHASH_INFO + vector(script) for script in scripts),
+        b"".join(SIGHASH_INFO + vector(script) for script in scripts) + pq_auth_digest(pq_scripts),
     )
 
 
@@ -246,10 +274,11 @@ def orchard_auth(spend_sigs, proof_byte=0xAA, ironwood=False):
     )
 
 
-def coinbase(signals=()):
+def coinbase(signals=(), deposits=((0, 31_250_000),)):
     """T.3.1, with the exact multi_signal_coinbase fixture inputs."""
     preimage = (
-        le(123_456, 4) + le(312_500_000, 8) + le(31_250_000, 8)
+        le(123_456, 4) + le(312_500_000, 8) + compact_size(len(deposits))
+        + b"".join(compact_size(lockbox) + le(value, 8) for lockbox, value in deposits)
         + vector(b"miner") + compact_size(len(signals))
         + b"".join(bytes(signal) for signal in signals)
     )
@@ -258,13 +287,19 @@ def coinbase(signals=()):
     return h(b"ZTxIdCoinbasHash", preimage)
 
 
-def signature_vectors(txid, values, scripts, contexts):
+def pq_spent_digest(coins):
+    """S.4b: the spent PQ coins in input order, without a count prefix."""
+    return h(b"ZTxPqSpentOutHsh", b"".join(coins))
+
+
+def signature_vectors(txid, values, scripts, contexts, *, pq_coins=()):
     """S.1–S.7; txid is a raw digest, not display-byte-reversed hex."""
     amounts = h(b"ZTxTrAmountsHash", b"".join(le(v, 8, signed=True) for v in values))
     scriptkeys = h(b"ZTxTrScriptsHash", b"".join(vector(s) for s in scripts))
     nodes = {"txid-input": txid, "amounts": amounts, "scriptpubkeys": scriptkeys}
+    common = b"\x00" + txid + amounts + scriptkeys + pq_spent_digest(pq_coins)
     for name, kind, context in contexts:
-        preimage = b"\x00" + txid + amounts + scriptkeys
+        preimage = common
         preimage += compact_size(kind) + compact_size(0) + context
         nodes[name] = h(b"ZcashSigHash_v7_", preimage)
     return nodes
@@ -332,6 +367,38 @@ def mixed_signature_txid():
             raise ValueError(f"trailing {name} fixture fields")
         effects.append((kind, 0, orchard_effects_fields(actions, flags, kind == 4)))
     return transaction([(0, 0, -3000), (5, 0, -500)], effects)["txid"]
+
+
+def mixed_pq_fixture():
+    legacy_prevout = outpoint(0x11, 2)
+    legacy_sequence = 3
+    pq_inputs = [(outpoint(0x22, 4), 5), (outpoint(0x33, 6), 7)]
+    pq_outputs = [pq_coin(7000, repeat(0x66))]
+    pq_scripts = [b"\x51", b"\x51"]
+    coins = [pq_coin(4000, repeat(0x44)), pq_coin(5000, repeat(0x55))]
+    effects = transparent_effects(
+        [(legacy_prevout, legacy_sequence)], [(4000, b"\x51")], 8,
+        pq_inputs=pq_inputs, pq_outputs=pq_outputs,
+    )
+    auth = transparent_auth([b"\x51"], pq_scripts=pq_scripts)
+    nodes = transaction(
+        deltas=[(0, 0, 1000), (5, 0, -1000)],
+        effects=[(0, 0, effects)], auth=[(0, 0, auth)],
+    )
+    legacy = legacy_prevout + le(3000, 8, signed=True) + vector(b"") + le(legacy_sequence, 4)
+    contexts = [("legacy-signature", 0, legacy + le(0, 2))]
+    for index, ((prevout, sequence), coin) in enumerate(zip(pq_inputs, coins)):
+        context = b"ZTxPqSigContext_" + prevout + coin + le(sequence, 4) + le(index, 2)
+        contexts.append((f"pq-signature-{index}", 0, context))
+    contexts.extend((f"binding-{kind}", kind, b"") for kind in (2, 3, 4))
+    nodes.update(signature_vectors(nodes["txid"], [3000], [b""], contexts, pq_coins=coins))
+    nodes.update({
+        "effects": effects,
+        "pq-effects": pq_effects_digest(pq_inputs, pq_outputs),
+        "pq-auth": pq_auth_digest(pq_scripts),
+        "pq-spent": pq_spent_digest(coins),
+    })
+    return nodes
 
 
 def generate():
@@ -437,6 +504,7 @@ def generate():
     fixtures["signature-null-prevout"] = signature_vectors(
         null_prevout_txid, [7000], [b""], [("sapling-binding", 2, b"")]
     )
+    fixtures["pq-mixed"] = mixed_pq_fixture()
     return fixtures
 
 
@@ -444,87 +512,102 @@ def generate():
 # The directional and multi-element Rust tests assemble preimages instead of
 # spelling out hex literals; --json also prints their reproducible outputs.
 EXPECTED = {
-    "empty.txid": "20696000c737d322c391c9528bd88739b71859821fd2f0fd37f77f790b88596b",
-    "empty.auth": "d3a128d379cd32a6ec49acb8e5da337ed38e80c068fa0e33e4baf2786867241a",
-    "fee.txid": "210382caf1f83717f2d450f8065586bd48ced700200ba19e35be9c90444a29d6",
-    "transparent.effects-leaf": "ad5fc0c55d81cdeef97bf22ec4902a4f3687eb2122c4fb1016fa0888142e7c7a",
-    "transparent.auth-leaf": "39c5b754b5ea79a3c9f982923b10240a128f7bd04e5c2a76c1dc4a857ea6b417",
-    "transparent.txid": "ca0471bcbfc4768c8e26220aee42820374dadd1ace1e417620a1130913e8d3b2",
-    "transparent.auth": "77868f75aa62e6f7e0e9e736000bc9ab8483bd202ff4e6728bd4a99cc6ea0041",
+    "empty.txid": "ca28f981cd14137a251a52400739fe4c662dbdf0852250247d6b456a80e88e2d",
+    "empty.auth": "a5891b683e8e0a1d1ace1b32fda78f7e99d343d5fe9f26cb8489fbe18a0e2291",
+    "fee.txid": "71c3c36f686cead588252a0c5dbf32acdd01616c283bb109c48ac22b08413afd",
+    "transparent.effects-leaf": "02745bd587eb61c26a06dbabc36091862210ae2659a8c8baa1444d0b76dac389",
+    "transparent.auth-leaf": "35d4b1a137e4450e4c0c80b3088e2c3faca8bfcbcbca380bb305898e7853b31c",
+    "transparent.txid": "098e682563e073c55a8d8b789469e2afd4b1f6ac911d10eeca2abf4102c161bd",
+    "transparent.auth": "33c94ced49250111183486755a69939f5f54189411efe54780252bccae38d8ef",
     "sapling.effects-leaf": "16a3caaed6dfd7632ded63cb25e46c1d03ee5ac04839e47c402097dbde20e063",
     "sapling.auth-leaf": "5a94a38f38984169af8bf7379e580376b76ad791917dc46fcc92c893d738aca6",
     "sapling.spends": "c1402185efee34caedd8e93cb2194686cd7b1e4373499257c7b8a74f85e5f381",
-    "sapling.txid": "427a3babed5c47f0b957ab83e37d83ca436fa8ee2ca1514d3f63d47a94baddec",
+    "sapling.txid": "6b7f653b75ea0d30b80bd7d69a1d8b9c45b1f53edb12cfabb7f5fbaa98cf1686",
     "orchard.effects-leaf": "8e23f072161182cd7092de2a0946cc6a0f00fc6ba0b8e3aa8cb5cb69768bf082",
     "ironwood.effects-leaf": "03dd472b7bcb192019f7d53b7cea9441b41fb3addb703017671b41db790977b8",
     "orchard.auth-leaf": "8b1dd1f5eb913f7d065bea12e2e6fb55a0974286e0599b1cf1dccceaeb42cf66",
     "ironwood.auth-leaf": "83bd702b9532a4831b9d07b33efa6d7df6f9a0e34f188a89035d00a8c24f5a90",
-    "orchard.txid": "083a120ecc38773b70c7d37928513046ac06890ba137f04d88f5e4272cc89e22",
-    "orchard.auth": "c2175c1e2aeba736e72f4a825a9208e04083959a1086fe5183e6cbf566024209",
-    "ironwood.txid": "36dfd5dada3970afdce3075d605b84f5b087bcdf4c6fb4322212bd9345acfee2",
-    "ironwood.auth": "57079939a115f14c962e5db9173f1a70b8655835343353d46ea0004b7a77e924",
-    "coinbase.effects-leaf": "46ceb73aec96091718b895e0d8827e0e572e8cf167bde5c729393559ff4ee266",
-    "coinbase.txid": "d114b20ed2d61dbe705f066a6a327814a0733d5f9f0f2ba654665d53abdfe519",
-    "coinbase-signals.effects-leaf": "0c44da6933fba7caf184dbc6f6f17aa19cf50bd1d466f07d5cfa088247c432fe",
-    "coinbase-signals.txid": "682b664d1d0acfa82545bbe90e8c52403d5341cf28a841bf3342462dbf4a65dd",
-    "unknown-indexer.txid": "939130484ab1020a8b48e0bcabc9b107dd0e7e1bbd1f2f81e17a39ffb9a18ea7",
-    "unknown-indexer.auth": "63ffe5f3ffdecda1785d62fbcb0095b59c250c2916747f7bea373e0e9c4ea24e",
-    "unknown-keys.txid": "c85f2b05a775714542b6577a99dccb06a0f7d309d3b073909c3909054a5c3b1f",
-    "unknown-keys.auth": "3c5a403d2d8f734925f9a56a7a63049bfdc7b0d7673a1241556f268cb90be8e1",
+    "orchard.txid": "fd3ebd36decb737a45afa4c221234618d796a277982c83df5fcd051fafd54593",
+    "orchard.auth": "c0f0f4336438315147d809f5427ebb74cbb69f298290dd8129c5333d5cedf5d3",
+    "ironwood.txid": "2517e8ad866a116c99d15ae171babfb1ecb846cad266437709ad9df380c2b4e2",
+    "ironwood.auth": "4a68972f865bb49e23ee61b9e2e434659c90b1a5c46025589d3b853dee8fe849",
+    "coinbase.effects-leaf": "a0adf893950e0417b36dad17b792cd277b290e26065ad23f4ef523d1b7321beb",
+    "coinbase.txid": "f5d0128c92716087940475e5611efe517b0f8bbd7b93809f77019d1380fcf2bf",
+    "coinbase-signals.effects-leaf": "bed6bf7ec7a7404d88b97e77e7851278dfefc6b0b46da8d5c325919f7c28e26f",
+    "coinbase-signals.txid": "7cda79b51ecf513016ca1680dada98afbe7fb151a65fd04a55d81260fa7734a9",
+    "unknown-indexer.txid": "811432ac87ce7a2955ea765dfc6cd81858cdc3686159d3b8250f49682fc829f9",
+    "unknown-indexer.auth": "a3bb74806de98a7a2a73b14e3d02c55164b0ed3017f2732601632d4f747b96ab",
+    "unknown-keys.txid": "6ff8de1074490f92c712e651d7e913c81500a9fec1c6cc53ec213cd747151b86",
+    "unknown-keys.auth": "2d9cb8e72e95da46608d720e10abb4b22d08c39a05517102ab3ff0c9124b5f92",
 }
 
 # Python-generated outputs for the Rust preimage-only fixtures and for the
 # encoding-only signature inputs. These are not additional Rust hex literals.
 PREIMAGE_EXPECTED = {
-    "multibyte-keys.txid": "611633e45d7bb88e881951e9797dd628c1295162b15d14069ab436ff739a3f2e",
-    "multibyte-keys.auth": "232f0cd144b2c55d2c82c4b606175ae0112ee7fc08debaeaa7095f1c01f0b04d",
-    "sapling-spend-only.txid": "54edfabd5b4d167e47f4c567e5c031041a2b31ac1043432897367f1b53accdf2",
-    "sapling-spend-only.auth": "687e3af27cf0e631c16fd141f085c1c0e858dfa756b5d199d982641caf11b728",
-    "sapling-output-only.txid": "192a6ac9ac759eb1b8724a3ff3697e0e2f70cb17c39e51bd9ddd772c6392a84f",
-    "sapling-output-only.auth": "ff39305034f480f5ee7a145fee3b5b590ab9d65ca0ed09f0dfe0b4227483aa53",
-    "transparent-input-only.txid": "f75aae7203bb6ccabb5dbecc74b544953757a1341718bc779d88b09f0bda8907",
-    "transparent-input-only.auth": "4e04a439f3dc90ab8e1eefd7df9e8f3239a8b415276c8bb03dbd3743b5cdef01",
-    "transparent-output-only.txid": "8251e97bdf74d184cfae02db64891a3f412594f3f31b7cda656d389daa0a8738",
-    "transparent-output-only.auth": "d3a128d379cd32a6ec49acb8e5da337ed38e80c068fa0e33e4baf2786867241a",
-    "multi-bundle.txid": "bd3777832930c150880e1fd6c15cc3619e7947c60deff25ec205181b6e6d824e",
-    "multi-bundle.auth": "1fe422a25a96ecdb839683316f76ef1bf73dd9c5f9e0465b653bd86f3ed0f215",
-    "signature-no-inputs.sapling-binding": "b9dc6e67c4323956f126cf51cea452f87a7765d34ef98e939a68a388cfc45dbd",
-    "signature-no-inputs.ironwood-binding": "1a6bc5e60e144fae21619c8a342e112d12137bcd465aebddda86ac67da93bcf9",
-    "signature-encoding.transparent-0": "18600c7b44ed1cebc3bdb8cebf74ab740a7712575e76e91b35d622662cffa39e",
-    "signature-encoding.transparent-1": "babf0cfd44172cddc4d93e532eb98e319fd367ac7c60e1f2a586dc69611bfd57",
-    "signature-encoding.sapling-spend-0": "ca03c82f486401a4e52e0f38805d76d0d140868541dca7262163f0b831728006",
-    "signature-encoding.sapling-spend-1": "005664bd44265d3f3dcac463343a690397d1fb8e416155dcb1cc710e320ec48f",
-    "signature-encoding.sapling-binding": "5bf6109fb7c160261dad8499b5d811d923bd61c76a258bf571a1df52a30708f6",
-    "signature-encoding.orchard-action-0": "9ffc237fc14b183dbdc8bcea7281ec964c32cb03cde7b625efa72da114b526b5",
-    "signature-encoding.orchard-action-1": "25a0dccf39ee1c057e65536f1988517496071a9a325665f12fb8f6a1b5bac876",
-    "signature-encoding.orchard-binding": "92cc06ae5173ce111788f623e1ba5f200a0b94266bf4b2bd5cf798c05b1cc06f",
-    "signature-encoding.ironwood-action-0": "6c2d69b369ed7fbb9b388d0240f996c6399bc3c7da4c1e7afdc7f74d7ea72cea",
-    "signature-encoding.ironwood-action-1": "93d55ebe9e6daec1b91204bc2a951bb421b6f3eafb4ee72837c22e5ad677f7ed",
-    "signature-encoding.ironwood-binding": "69c1a7510aadbe0e791c484c02fcdda97862f9c72aa636fd5fafc13459eb9d4d",
+    "multibyte-keys.txid": "2ca4201072b368808299cb46775fa2fbc7c69a86b8cfd2402169af3d53865c01",
+    "multibyte-keys.auth": "50f733b4890dbd89fe07c651ea2664821738479c957ccf6cd581f16c7bc5e5f0",
+    "sapling-spend-only.txid": "c648c6c0eec7b3a489d8ec2c174030872ee2d58390092e31f7b6ec3f258d5640",
+    "sapling-spend-only.auth": "fd680164240aa43422d85b7a40e63ce20840bde6c5233379759afa7f7134e926",
+    "sapling-output-only.txid": "79b7f61045c6ecbf77f8682f4150788d6d9963f1a1cb7b955676d2d501293afc",
+    "sapling-output-only.auth": "57421a6ac6726d64b0d909f9bb55830b35af486e325f51563859996f591089df",
+    "transparent-input-only.txid": "66d687248916d8a9deb7a19bc478f705da62c3a77dbb7187782afdb39936f97c",
+    "transparent-input-only.auth": "8106bb90e40616e6ca18151ed6bcbb92cf49820f15f43dfc8c90ac8cb5291d79",
+    "transparent-output-only.txid": "fba8b55c85faf8c81257e63f5c69cc828fff838be6ebfa72a6577f5341540b7d",
+    "transparent-output-only.auth": "a5891b683e8e0a1d1ace1b32fda78f7e99d343d5fe9f26cb8489fbe18a0e2291",
+    "multi-bundle.txid": "a753c98c50349b314852b6bc12022a2dbcef644d76589c13cb5dd9fe121dde96",
+    "multi-bundle.auth": "a3f85c2482b9673d6857f458486c6428ce0b7c3255a00e13509f055ff2ae05c6",
+    "signature-no-inputs.sapling-binding": "1ccf150153347744103f725636da7338d8f192ffc50e4960ce43ac27ed773da9",
+    "signature-no-inputs.ironwood-binding": "2912f25525246d1979324925df359715847df813131720ebe9cc57550ae9748c",
+    "signature-encoding.transparent-0": "79d845a56c8d792627920877cfbabdd2f266a4ef9d3365139b0532cd8123c4fc",
+    "signature-encoding.transparent-1": "5381818ddf5560ecdaa76d3a7f9e1f0e1513afc575be51d2340fb3c8ee00271e",
+    "signature-encoding.sapling-spend-0": "00fdd8380d8003614883b7e4e841d0de3ba0c4989cfb4752b0593f96892e5be8",
+    "signature-encoding.sapling-spend-1": "a0beb2e0b6e338d45cbb74af41b951d9bcc748b032e78878f6f1e84dba6acdfb",
+    "signature-encoding.sapling-binding": "8d0b3fcc1b7846d456fff20408fdc2b88962ac8ed2a49becabc5d20474d62962",
+    "signature-encoding.orchard-action-0": "37afcdb0924436efcc288192acfc3ce6f28b6bfbd75ce44aa66f281a2472a379",
+    "signature-encoding.orchard-action-1": "a3d011a0b2521de6addd9131165aed3e7ff6bae921e94d95ca8b96783f4c52b1",
+    "signature-encoding.orchard-binding": "f98eb72b35c277385934a2c2386e4ab9b229e99ce2f55fe42b6acf69d1f1a0bb",
+    "signature-encoding.ironwood-action-0": "608fffb99d6169fee366a397f4d5f6297024f1516f814628b1adee3d5b19d560",
+    "signature-encoding.ironwood-action-1": "0a5e7405a19f54354d0194df4bba54f8db2363a21de11846ae6431156814176f",
+    "signature-encoding.ironwood-binding": "406c7c3ac46bde3ecb2b1874e94ce8d09e17dd6153d46240cb663b7b1d885efd",
 }
 
 # Existing Rust S.1–S.7 expectations, checked using the mixed fixture's S.2 input.
 SIGNATURE_EXPECTED = {
-    "transparent-0": "b8296a51ecfed2e0d689c1388e2881bafc599d0ff7123b7e004a19e322230648",
-    "transparent-1": "42852f9a91757a278f74173cb961b7d963f24f62ed580702f3ac52df69235e44",
-    "sapling-spend-0": "868ee54f1b79f18a9c5ddedc31f6cfc9c13b4dad33544172d11f22d8ab45c723",
-    "sapling-spend-1": "ded5efa9f1d96029988ca9481bf266d089baffb0745e32497115ab225841a147",
-    "sapling-binding": "f4f624efc2e648bb6fd07b352e3823fb55372a7f118c8eaeafb074f7095bbd24",
-    "orchard-action-0": "b21d2396331f44a97290a138554424db22bc6eb67e096b6e750f04e3a45632b6",
-    "orchard-action-1": "7bf8018e3bfd2de098502cd8ee3d01514b89168d31799966da4e89ea815fae40",
-    "orchard-binding": "107fe061be860654848f459a25722add49ac3f4fea30c770803523c9fe89a735",
-    "ironwood-action-0": "12484d09225d943107a0105d40e45bdf0192297f32243e3249d53d8fa31be24b",
-    "ironwood-action-1": "2d9d8fe3d618294e997f87c684c351d8b89c6696d7875817ee53db582ee9ec6a",
-    "ironwood-binding": "997d6c351dd804214ee4b5025bbb93ff92cdd90d655f95e0d916f7b6bdfc89f2",
+    "transparent-0": "4764145b706b30864dd50f4e1765f0aad9852b122ad6e5f03b85297ff7957874",
+    "transparent-1": "50e20fdcee7de24c12be929321a33c50795edcbd232619637bfc532d69526fbd",
+    "sapling-spend-0": "1f7437df41e235a2136e3638fd6817651c5ebc3fc2e0c00e390e36fc96e822c5",
+    "sapling-spend-1": "4687b9803e6b36a0560d60b22632c986149d1b4b58f436ed63c1b1e2c9f113e5",
+    "sapling-binding": "e6dab7f5796da49e8c72c8de49a87b277323cb4999d3eae5d1c5fec8c184904e",
+    "orchard-action-0": "f5fb612da7edd86bca665eb3df1b30aaea3a27cfc4f56820d79c98a32edd2aee",
+    "orchard-action-1": "27e735df23010b27692d9467d5440e59bc3988064aa1a61f6e02892193b93e14",
+    "orchard-binding": "47a7bc8a8d925f28df5350e9767a43984d93376251e576c5fbdb63d2196346a4",
+    "ironwood-action-0": "c77cef015856fe63473e9168d8307072a201990a15d4ab6f69d9b11ce17e69d8",
+    "ironwood-action-1": "c2dca998557fbc7db72d1aabf6e8dd78bd449626b6ee995c941548a4304b3d23",
+    "ironwood-binding": "d69a2c894156f180c5d9ab9475b3d42cfb7051a388b6bbf451f44a2907dfa7b0",
 }
 
 # Existing sighash.rs context_tests::v7_null_prevout_commits_input_amounts_and_scripts
 # expectations; S.2 is recomputed from the explicit envelope, not supplied.
 NULL_PREVOUT_EXPECTED = {
-    "signature-null-prevout.txid-input": "58e4008f92dd6ae678c904585788f7499a636668bfb0438603dbe03fbed4ef89",
+    "signature-null-prevout.txid-input": "76bc33b5d38b73b75361ecdb65233b78cb0a48e6c4a375d640f1006b7f61810e",
     "signature-null-prevout.amounts": "159131ef4b3c5ecf0a3af9e77cf3413e82d1a8c7316456f76c31228a382420b6",
     "signature-null-prevout.scriptpubkeys": "7483749f88de7959e1b406eb5064410a2324b83bf1f51d17e1cb7e8b5c3038de",
-    "signature-null-prevout.sapling-binding": "14cb6ac6366b019058e900a795c9ea7ccddb0df03fc8a11dc313a6b22530ff4e",
+    "signature-null-prevout.sapling-binding": "2a9226b7f4b0463c428e684bf3a496ed6b30652abaa0ca3536fda5b0be7d0519",
+}
+
+
+PQ_EXPECTED = {
+    "pq-mixed.txid": "3ce27c35d8907ed6ff76275e03cfba3bcc04c4d95124132e4019af0918a6461c",
+    "pq-mixed.auth": "5626ef992f44cfeeae353f0af2031bd467404ef4a68ad2c068405aa5980660ff",
+    "pq-mixed.pq-effects": "95f4efb4c51aad36f242d30f968f0f7205639f77ce7836461afef7ce0e3fc82d",
+    "pq-mixed.pq-auth": "1adbdf3938ba6728490f9dd90a39cac4f2eeeb8c0428fc234fb282885a12a856",
+    "pq-mixed.pq-spent": "37b038035a4e42df04350d34ce4a6bfd005961d3e3501e711fde92e48d0bc1bc",
+    "pq-mixed.legacy-signature": "f495cded1a21fb15d971895f57d5db71a5b76f30ddca5a9f433bb9d630d5ffed",
+    "pq-mixed.pq-signature-0": "a9821c489c4e78849a19eb6cb34f4aec178bcf76b6775ed683cb1d1ca5a9b1b2",
+    "pq-mixed.pq-signature-1": "9095fdc01bfc6803e316ba99d4770d04ff1e219569ad94f55562aad8834b4a2d",
+    "pq-mixed.binding-2": "442d7f25ec859854d3aa0514f331e8c833ec1b81c6e462c304a3dacba94b6a1e",
+    "pq-mixed.binding-3": "17d23830ccd7d9a0fe2d40416528f94b544feecac4a1bb0a706a05837125f1b8",
+    "pq-mixed.binding-4": "13789217458616f6d6b497fc5370ebeab07ed603d180542d6b8eccc9edcbc3bb",
 }
 
 
@@ -550,6 +633,7 @@ def checked_nodes(fixtures):
         **EXPECTED,
         **PREIMAGE_EXPECTED,
         **NULL_PREVOUT_EXPECTED,
+        **PQ_EXPECTED,
         **{f"signature-mixed.{name}": digest
            for name, digest in SIGNATURE_EXPECTED.items()},
     }
