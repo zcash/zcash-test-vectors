@@ -50,6 +50,7 @@ class ZakuraInteroperabilityTests(unittest.TestCase):
             self.assertEqual(row[6], [d.hex() for d in vector["signature_digests"]])
 
     def test_bridge_moves_lock_time_only_for_transparent_inputs(self):
+        # Also maps the coinbase lockbox value to mLockboxDeposits; the other bundles are unchanged.
         source = check.load_oracle()
         current = check.current_draft_oracle()
         vectors = source.read_vectors(str(check.ROOT / "zakura/vectors.rs"))
@@ -65,7 +66,12 @@ class ZakuraInteroperabilityTests(unittest.TestCase):
             for (kind, variant, old), (new_kind, new_variant, new) in zip(effects, new_effects):
                 self.assertEqual((kind, variant), (new_kind, new_variant))
                 has_inputs = kind == 0 and bool(source.transparent_effects(old)[0])
-                self.assertEqual(new, old + old_header[12:16] if has_inputs else old)
+                if kind == 1:
+                    (lockbox,) = struct.unpack("<Q", old[12:20])
+                    deposits = b"\x01\x00" + old[12:20] if lockbox else b"\x00"
+                    self.assertEqual(new, old[:12] + deposits + old[20:])
+                else:
+                    self.assertEqual(new, old + old_header[12:16] if has_inputs else old)
 
     def test_bridge_normalizes_nonzero_lock_time_without_transparent_inputs(self):
         source = check.load_oracle()

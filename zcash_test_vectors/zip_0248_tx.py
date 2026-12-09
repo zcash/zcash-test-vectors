@@ -3,7 +3,7 @@ import sys; assert sys.version_info[0] >= 3, "Python 3 required."
 
 # ZIP 248 (v7 extensible transaction format) test vectors.
 #
-# Follows the ZIP text (zcash/zips main, 7fa11e4, after zcash/zips#1497),
+# Follows the ZIP text (zcash/zips main, d9a4404, after zcash/zips#1502),
 # using the shared ZIP 248 shielded effects digest helpers. Covers the envelope,
 # value pool deltas, transparent, coinbase, Sapling, Orchard and Ironwood bundles, the txid and
 # auth digests, and variant 0 signature digests for every signature.
@@ -27,13 +27,15 @@ from .transaction import (
 )
 from .utils import leos2ip
 from .zc_utils import write_compact_size
-from .zip_0248 import legacy_transparent_children, orchard_effects_fields, sapling_effects_fields
+from .zip_0248 import (
+    legacy_transparent_children, orchard_effects_fields, pq_auth_digest, pq_coin, pq_effects_digest,
+    sapling_effects_fields,
+)
 
 
-# Placeholder identifiers, as used by zcash/librustzcash#2271. They are not
-# assigned, and are deliberately outside the range of real branch IDs.
-V7_CONSENSUS_BRANCH_ID = 0xFFFF_FFFB
-V7_VERSION_GROUP_ID = 0x6E75_5F38
+# The NU8 branch ID, and the v7 version group ID that ZIP 248 assigns.
+V7_CONSENSUS_BRANCH_ID = 0x42E1_3092
+V7_VERSION_GROUP_ID = 0x8787_A320
 V7_TX_VERSION = 7
 
 # v7 bundle type registry (variant 0 for all).
@@ -97,47 +99,91 @@ class TransparentOutput(object):
         return struct.pack('<q', self.value) + bytes(self.scriptPubKey)
 
 
+class PqOutput(object):
+    """A format 0 PQ output with scheme 1 (Bonsai) and a random commitment."""
+
+    def __init__(self, rand, value):
+        self.value = value
+        self.commitment = rand.b(32)
+
+    def __bytes__(self):
+        return pq_coin(self.value, self.commitment)
+
+
+class PqInput(object):
+    """A PQ input, with the PQ coin it spends (not part of the encoding)."""
+
+    def __init__(self, rand, amount, sighash_info=bytes([SIGHASH_VARIANT_0])):
+        self.prevout = OutPoint(rand)
+        self.nSequence = rand.u32()
+        self.scriptSig = Script(rand)
+        self.sighashInfo = sighash_info
+        # Spent PQ coin.
+        self.amount = amount
+        self.coin = PqOutput(rand, amount)
+
+    def effecting(self):
+        return bytes(self.prevout) + struct.pack('<I', self.nSequence)
+
+    def auth(self):
+        return write_compact_size(len(self.sighashInfo)) + self.sighashInfo + bytes(self.scriptSig)
+
+
 class TransparentBundle(object):
-    def __init__(self, inputs, outputs, lock_time):
-        assert len(inputs) + len(outputs) > 0
+    def __init__(self, inputs, outputs, lock_time, pq_inputs=(), pq_outputs=()):
+        assert len(inputs) + len(outputs) + len(pq_inputs) + len(pq_outputs) > 0
         self.inputs = inputs
         self.outputs = outputs
-        # Present iff tx_in_count > 0.
-        self.lock_time = lock_time if inputs else None
+        self.pq_inputs = list(pq_inputs)
+        self.pq_outputs = list(pq_outputs)
+        # Present iff tx_in_count + pq_in_count > 0.
+        self.lock_time = lock_time if inputs or pq_inputs else None
 
     def effecting(self):
         ret = write_compact_size(len(self.inputs))
         ret += b''.join(i.effecting() for i in self.inputs)
         ret += write_compact_size(len(self.outputs))
         ret += b''.join(bytes(o) for o in self.outputs)
+        ret += write_compact_size(len(self.pq_inputs))
+        ret += b''.join(i.effecting() for i in self.pq_inputs)
+        ret += write_compact_size(len(self.pq_outputs))
+        ret += b''.join(bytes(o) for o in self.pq_outputs)
         if self.lock_time is not None:
             ret += struct.pack('<I', self.lock_time)
         return ret
 
     def auth(self):
-        # Omitted when tx_in_count = 0.
-        if not self.inputs:
+        # Omitted when tx_in_count + pq_in_count = 0.
+        if not self.inputs and not self.pq_inputs:
             return None
-        return b''.join(i.auth() for i in self.inputs)
+        return b''.join(i.auth() for i in [*self.inputs, *self.pq_inputs])
 
     def value_pool_delta(self):
-        return sum(i.amount for i in self.inputs) - sum(o.value for o in self.outputs)
+        return (sum(i.amount for i in [*self.inputs, *self.pq_inputs]) -
+                sum(o.value for o in [*self.outputs, *self.pq_outputs]))
 
     # T.3.0
     def effects_digest(self):
-        # The complete-transaction fixture uses the pre-PQ transparent encoding.
         children = legacy_transparent_children(
             [(bytes(i.prevout), i.nSequence) for i in self.inputs],
             [(o.value, o.scriptPubKey.raw()) for o in self.outputs],
         )
+        pq = pq_effects_digest(
+            [(bytes(i.prevout), i.nSequence) for i in self.pq_inputs],
+            [bytes(o) for o in self.pq_outputs],
+        )
         return blake2b_256(
             b'ZTxIdTranspaH_v7',
-            children + (struct.pack('<I', self.lock_time) if self.inputs else b''),
+            children + pq + (struct.pack('<I', self.lock_time) if self.lock_time is not None else b''),
         )
 
     # A.1.0
     def auth_digest(self):
-        return blake2b_256(b'ZTxAuthTransHash', self.auth())
+        legacy = b''.join(i.auth() for i in self.inputs)
+        return blake2b_256(
+            b'ZTxAuthTransHash',
+            legacy + pq_auth_digest([i.scriptSig.raw() for i in self.pq_inputs]),
+        )
 
     # S.7
     def signature_context(self, index):
@@ -154,16 +200,19 @@ class TransparentBundle(object):
 # Coinbase bundle
 
 class CoinbaseBundle(object):
-    def __init__(self, block_height, block_subsidy, lockbox_value, coinbase_data, miner_signals, poll_digest):
+    def __init__(self, block_height, block_subsidy, lockbox_deposits, coinbase_data, miner_signals, poll_digest):
         assert 1 <= block_height < 2**32
-        assert 0 <= lockbox_value <= block_subsidy
+        ids = [lockbox_id for (lockbox_id, _) in lockbox_deposits]
+        assert ids == sorted(set(ids))
+        assert all(1 <= value <= MAX_MONEY for (_, value) in lockbox_deposits)
+        assert sum(value for (_, value) in lockbox_deposits) <= block_subsidy
         assert len(coinbase_data) <= 94
         codes = [code for (code, _) in miner_signals]
         assert codes == sorted(set(codes))
         assert (poll_digest is not None) == (len(miner_signals) > 0)
         self.blockHeight = block_height
         self.blockSubsidy = block_subsidy
-        self.lockboxValue = lockbox_value
+        self.mLockboxDeposits = lockbox_deposits
         self.coinbaseData = coinbase_data
         self.vMinerSignals = miner_signals
         self.pollDigest = poll_digest
@@ -172,7 +221,9 @@ class CoinbaseBundle(object):
     def effecting(self):
         ret = struct.pack('<I', self.blockHeight)
         ret += struct.pack('<Q', self.blockSubsidy)
-        ret += struct.pack('<Q', self.lockboxValue)
+        ret += write_compact_size(len(self.mLockboxDeposits))
+        ret += b''.join(write_compact_size(lockbox_id) + struct.pack('<Q', value)
+                        for (lockbox_id, value) in self.mLockboxDeposits)
         ret += write_compact_size(len(self.coinbaseData)) + self.coinbaseData
         ret += write_compact_size(len(self.vMinerSignals))
         ret += b''.join(bytes([code, level]) for (code, level) in self.vMinerSignals)
@@ -432,6 +483,11 @@ class TransactionV7(object):
             b''.join(bytes(i.scriptPubKey) for i in self.transparent_inputs()),
         )
 
+    # S.4b
+    def pq_spent_outputs_sig_digest(self):
+        pq_inputs = [] if self.transparent is None else self.transparent.pq_inputs
+        return blake2b_256(b'ZTxPqSpentOutHsh', b''.join(bytes(i.coin) for i in pq_inputs))
+
     def signature_digest(self, bundle_type, signature_context, bundle_variant=0):
         return blake2b_256(
             b'ZcashSigHash_v7_',
@@ -439,6 +495,7 @@ class TransactionV7(object):
             self.txid_digest() +
             self.amounts_sig_digest() +
             self.scriptpubkeys_sig_digest() +
+            self.pq_spent_outputs_sig_digest() +
             bundle_id(bundle_type, bundle_variant) +
             signature_context,
         )
@@ -461,6 +518,19 @@ class TransactionV7(object):
 
 
 # Scenarios
+
+def pq_tx(rand, n_in, n_out, n_pq_in, n_pq_out, fee=10000):
+    total = rand.u64() % (MAX_MONEY // 16) + fee
+    ins = random_amounts(rand, total, n_in + n_pq_in)
+    outs = random_amounts(rand, total - fee, n_out + n_pq_out)
+    return TransactionV7(rand.u32() % 500000000, fee=fee, transparent=TransparentBundle(
+        [TransparentInput(rand, a) for a in ins[:n_in]],
+        [TransparentOutput(rand, a) for a in outs[:n_out]],
+        rand.u32(),
+        [PqInput(rand, a) for a in ins[n_in:]],
+        [PqOutput(rand, a) for a in outs[n_out:]],
+    ))
+
 
 def random_amounts(rand, total, count):
     """Splits total into count nonnegative amounts."""
@@ -486,10 +556,12 @@ def transparent_tx(rand, n_inputs, n_outputs, fee, zip233_amount=0):
     return TransactionV7(rand.u32() % 500000000, transparent=bundle, fee=fee, zip233_amount=zip233_amount)
 
 
-def coinbase_tx(rand, height, fees, n_outputs, lockbox_fraction, n_signals, shielded=()):
-    """shielded: (bundle_type, count) pairs; outputs only, as a coinbase cannot spend."""
+def coinbase_tx(rand, height, fees, n_outputs, lockboxes, n_signals, shielded=()):
+    """lockboxes: (lockbox identifier, percentage of the subsidy) pairs.
+    shielded: (bundle_type, count) pairs; outputs only, as a coinbase cannot spend."""
     subsidy = 156250000
-    lockbox = subsidy * lockbox_fraction // 100
+    deposits = [(lockbox_id, subsidy * percent // 100) for (lockbox_id, percent) in lockboxes]
+    lockbox = sum(value for (_, value) in deposits)
     # ZIP 235: 60% of fees are removed from circulation.
     nsm_fee_contribution = fees * 6 // 10
     coinbase_delta = subsidy - lockbox - nsm_fee_contribution
@@ -497,7 +569,7 @@ def coinbase_tx(rand, height, fees, n_outputs, lockbox_fraction, n_signals, shie
     signals = [(code, rand.u8()) for code in sorted(rand.u8() for _ in range(n_signals))]
     signals = list(dict(signals).items())
     bundle = CoinbaseBundle(
-        height, subsidy, lockbox, rand.b(rand.u8() % 95),
+        height, subsidy, deposits, rand.b(rand.u8() % 95),
         signals, rand.b(16) if signals else None,
     )
     amounts = random_amounts(rand, out_total, n_outputs + len(shielded))
@@ -568,9 +640,9 @@ def main():
         ('transparent_2in_3out', transparent_tx(rand, 2, 3, fee=15000)),
         ('transparent_1in_0out_burn', transparent_tx(rand, 1, 0, fee=10000, zip233_amount=50000)),
         ('transparent_1in_1out_burn', transparent_tx(rand, 1, 1, fee=10000, zip233_amount=1)),
-        ('coinbase_no_signals', coinbase_tx(rand, 3500000, fees=0, n_outputs=1, lockbox_fraction=0, n_signals=0)),
-        ('coinbase_fees_lockbox', coinbase_tx(rand, 3500001, fees=123456, n_outputs=2, lockbox_fraction=12, n_signals=0)),
-        ('coinbase_signals', coinbase_tx(rand, 3500002, fees=10000, n_outputs=3, lockbox_fraction=12, n_signals=3)),
+        ('coinbase_no_signals', coinbase_tx(rand, 3500000, fees=0, n_outputs=1, lockboxes=[], n_signals=0)),
+        ('coinbase_fees_lockbox', coinbase_tx(rand, 3500001, fees=123456, n_outputs=2, lockboxes=[(0, 12)], n_signals=0)),
+        ('coinbase_signals', coinbase_tx(rand, 3500002, fees=10000, n_outputs=3, lockboxes=[(0, 12), (1, 8)], n_signals=3)),
         ('sapling_1spend_2out', shielded_tx(rand, 10000, sapling=(1, 2, 10000))),
         ('sapling_shield_0spend_1out', shielded_tx(rand, 10000, n_t_in=1, sapling=(0, 1, -50000))),
         ('sapling_unshield_2spend_0out', shielded_tx(rand, 10000, n_t_out=1, sapling=(2, 0, 80000))),
@@ -579,8 +651,13 @@ def main():
         ('orchard_to_ironwood', shielded_tx(rand, 10000, orchard=(1, 0b001, 1000000), ironwood=(1, 0b010, -990000))),
         ('all_pools', shielded_tx(rand, 15000, n_t_in=1, n_t_out=1, sapling=(1, 1, 20000),
                                   orchard=(1, 0b011, 5000), ironwood=(2, 0b111, 30000))),
-        ('coinbase_shielded_outputs', coinbase_tx(rand, 3500003, fees=25000, n_outputs=1, lockbox_fraction=12,
+        ('coinbase_shielded_outputs', coinbase_tx(rand, 3500003, fees=25000, n_outputs=1, lockboxes=[(0, 12)],
                                                   n_signals=0, shielded=((SAPLING, 1), (IRONWOOD, 2)))),
+        ('pq_output', pq_tx(rand, 1, 0, 0, 1)),
+        ('pq_output_mixed', pq_tx(rand, 2, 2, 0, 3)),
+        ('pq_input', pq_tx(rand, 0, 1, 1, 0)),
+        ('pq_only', pq_tx(rand, 0, 0, 2, 2)),
+        ('pq_mixed', pq_tx(rand, 2, 1, 3, 2)),
     ]
 
     test_vectors = []
@@ -594,6 +671,7 @@ def main():
             'auth_digest': tx.auth_digest(),
             'amounts': [i.amount for i in inputs],
             'script_pubkeys': [i.scriptPubKey.raw() for i in inputs],
+            'pq_spent_coins': [bytes(i.coin) for i in ([] if tx.transparent is None else tx.transparent.pq_inputs)],
             'transparent_sighashes': tx.transparent_sighashes(),
             'sapling_spend_sighashes': tx.spend_auth_sighashes(SAPLING),
             'sapling_binding_sighash': tx.binding_sighash(SAPLING),
@@ -614,6 +692,7 @@ def main():
             ('auth_digest',           '[u8; 32]'),
             ('amounts',               '&\'static [i64]'),
             ('script_pubkeys',        {'rust_type': '&\'static [&\'static [u8]]', 'bitcoin_flavoured': False}),
+            ('pq_spent_coins',        {'rust_type': '&\'static [&\'static [u8]]', 'bitcoin_flavoured': False}),
             ('transparent_sighashes', '&\'static [[u8; 32]]'),
             ('sapling_spend_sighashes',  '&\'static [[u8; 32]]'),
             ('sapling_binding_sighash',  'Option<[u8; 32]>'),

@@ -35,6 +35,9 @@ The adapter:
 - substitutes provisional version-group `0x6e755f38` and branch `0xfffffffb` IDs;
 - moves lock time out of the common header and into transparent effecting data
   exactly when transparent inputs exist;
+- replaces the coinbase `lockboxValue` with `mLockboxDeposits`, as in `zcash/zips`
+  revision `d9a4404fa35331f41c07dba34a0cd7aabad74dc2` (#1502): a single deposit into
+  lockbox identifier 0, or no entry when the value is zero;
 - uses `ZTxIdHeadersH_v7` and `ZTxIdTranspaH_v7`.
 
 Without transparent inputs, the source draft's header lock time has no effect.

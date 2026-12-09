@@ -8,7 +8,7 @@ import subprocess
 import sys
 import unittest
 
-from zcash_test_vectors.zip_0248_zakura import current_draft_oracle, encode
+from zcash_test_vectors.zip_0248_zakura import encode, pq_draft_oracle
 
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE_PARSE_TYPES = {
@@ -27,6 +27,10 @@ BUNDLE_PARSE_TYPES = {
     "coinbase_signals_duplicate": 1,
     "coinbase_poll_digest_without_signals": 1,
     "coinbase_data_too_long": 1,
+    "coinbase_lockbox_ids_descending": 1,
+    "coinbase_lockbox_ids_duplicate": 1,
+    "coinbase_lockbox_zero_deposit": 1,
+    "coinbase_lockbox_deposits_exceed_subsidy": 1,
 }
 
 
@@ -40,11 +44,11 @@ class Zip248InvalidTests(unittest.TestCase):
         ))
         fields = cls.generated[1][0].split(", ")
         cls.vectors = [dict(zip(fields, row)) for row in cls.generated[2:]]
-        cls.oracle = current_draft_oracle()
+        cls.oracle = pq_draft_oracle()
 
     def parse_envelope(self, tx):
         header, branch, deltas, effects, auths = self.oracle.parse(tx)
-        self.assertEqual(header[:8], struct.pack("<II", 0x80000007, 0x6E755F38))
+        self.assertEqual(header[:8], struct.pack("<II", 0x80000007, 0x8787A320))
         variants = {}
         for entries in (deltas, effects, auths):
             types = [kind for kind, _, _ in entries]
@@ -65,7 +69,7 @@ class Zip248InvalidTests(unittest.TestCase):
     def test_rejection_stage_inventory(self):
         self.assertEqual(
             Counter(v["stage"] for v in self.vectors),
-            {"parse": 14, "bundle_parse": 15, "consensus": 13},
+            {"parse": 14, "bundle_parse": 19, "consensus": 14},
         )
         names = [v["name"] for v in self.vectors]
         self.assertEqual(len(names), len(set(names)))
@@ -92,6 +96,24 @@ class Zip248InvalidTests(unittest.TestCase):
                     _, _, _, effects, _ = self.parse_envelope(bytes.fromhex(vector["tx"]))
                     kinds = {kind for kind, _, _ in effects}
                     self.assertTrue(set(vector["required_bundle_types"]) <= kinds)
+
+    def test_unassigned_lockbox_preserves_coinbase_balance(self):
+        vector = next(v for v in self.vectors if v["name"] == "coinbase_lockbox_unassigned")
+        tx = bytes.fromhex(vector["tx"])
+        _, _, deltas, effects, _ = self.parse_envelope(tx)
+        payload = next(p for kind, _, p in effects if kind == 1)
+        self.oracle.coinbase_effects_digest(payload, check_values=True)
+        reader = self.oracle.R(payload)
+        reader.u32()
+        subsidy = reader.u64()
+        deposits = [(reader.cs(), reader.u64()) for _ in range(reader.cs())]
+        self.assertTrue(any(lockbox not in {0, 1} for lockbox, _ in deposits))
+        delta = {kind: value for kind, _, value in deltas}
+        self.assertEqual(
+            delta[1],
+            subsidy - sum(value for _, value in deposits) - delta.get(5, 0) * 6 // 10,
+        )
+        self.oracle.check_plausible(tx, [])
 
     def test_empty_orchard_has_no_flags_and_has_auth_entry(self):
         vector = next(v for v in self.vectors if v["name"] == "orchard_empty_bundle")

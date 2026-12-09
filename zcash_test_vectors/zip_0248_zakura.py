@@ -41,8 +41,14 @@ def encode(oracle, header, deltas, effects, auths):
     )
 
 
+def lockbox_deposits(oracle, value):
+    """Encode one legacy lockbox value as `mLockboxDeposits` into lockbox identifier 0."""
+    return oracle.cs(1) + oracle.cs(0) + struct.pack("<Q", value) if value else oracle.cs(0)
+
+
 def bridge(oracle, tx):
-    """Relocate lock time for transparent inputs and substitute local identifiers.
+    """Relocate lock time for transparent inputs, map the coinbase lockbox value to
+    `mLockboxDeposits`, and substitute local identifiers.
 
     Without transparent inputs, the old lock time has no effect and is omitted.
     """
@@ -52,13 +58,16 @@ def bridge(oracle, tx):
     for t, v, payload in effects:
         if t == 0 and oracle.transparent_effects(payload)[0]:
             payload += struct.pack("<I", lock_time)
+        if t == 1:
+            (lockbox,) = struct.unpack("<Q", payload[12:20])
+            payload = payload[:12] + lockbox_deposits(oracle, lockbox) + payload[20:]
         adapted.append((t, v, payload))
     header = struct.pack("<IIII", version, VERSION_GROUP_ID, BRANCH_ID, expiry)
     return encode(oracle, header, deltas, adapted, auths)
 
 
 def current_draft_oracle():
-    """Apply only lock-time relocation and the corresponding hash personalizations."""
+    """Apply lock-time relocation, `mLockboxDeposits` and the corresponding hash personalizations."""
     oracle = load_oracle()
     old_parse = oracle.parse
     old_transparent = oracle.transparent_effects
@@ -88,10 +97,121 @@ def current_draft_oracle():
             person = b"ZTxIdHeadersH_v7"
         return old_hash(person, data)
 
+    def coinbase_digest(payload, check_values=False):
+        r = oracle.R(payload)
+        height = r.u32()
+        subsidy = r.u64()
+        deposits = [(r.cs(), r.u64()) for _ in range(r.cs())]
+        data = r.take(r.cs())
+        n = r.cs()
+        signals = r.take(2 * n)
+        poll = r.take(16) if n > 0 else b""
+        r.done()
+        if check_values:
+            ids = [i for i, _ in deposits]
+            assert ids == sorted(set(ids)), "lockbox identifiers do not strictly ascend"
+            assert all(1 <= value <= 21_000_000 * 100_000_000 for _, value in deposits)
+            total = sum(value for _, value in deposits)
+            assert 1 <= height <= 499999999 and total <= subsidy and len(data) <= 94
+            codes = signals[0::2]
+            assert all(codes[i] < codes[i + 1] for i in range(len(codes) - 1))
+        preimage = (struct.pack("<I", height) + struct.pack("<Q", subsidy)
+                    + oracle.cs(len(deposits))
+                    + b"".join(oracle.cs(i) + struct.pack("<Q", value) for i, value in deposits)
+                    + oracle.cs(len(data)) + data + oracle.cs(n) + signals + poll)
+        return old_hash(b"ZTxIdCoinbasHash", preimage)
+
     oracle.parse = parse
+    oracle.coinbase_effects_digest = coinbase_digest
     oracle.transparent_effects = transparent
     oracle.transparent_effects_digest = transparent_digest
     oracle.H = hash_current
+    return oracle
+
+
+
+def pq_draft_oracle():
+    """`current_draft_oracle` with the PQ transparent lists that ZIP 248 adds for ZIP 273."""
+    oracle = current_draft_oracle()
+    H = oracle.H
+    cs = oracle.cs
+    old_digests = oracle.digests
+
+    def transparent_lists(payload):
+        r = oracle.R(payload)
+        inputs = [(r.take(36), r.u32()) for _ in range(r.cs())]
+        outputs = []
+        for _ in range(r.cs()):
+            value = r.take(8)
+            script = r.take(r.cs())
+            outputs.append(value + cs(len(script)) + script)
+        pq_inputs = [(r.take(36), r.u32()) for _ in range(r.cs())]
+        # A format 0 PQ output: value, format, scheme and a 32-byte commitment.
+        pq_outputs = [r.take(42) for _ in range(r.cs())]
+        lock_time = r.take(4) if inputs or pq_inputs else b""
+        r.done()
+        return inputs, outputs, pq_inputs, pq_outputs, lock_time
+
+    def transparent(payload):
+        inputs, outputs, _, _, _ = transparent_lists(payload)
+        return inputs, outputs
+
+    def transparent_digest(payload):
+        inputs, outputs, pq_inputs, pq_outputs, lock_time = transparent_lists(payload)
+        pq = H(
+            b"ZTxIdPqTrnspHash",
+            cs(len(pq_inputs)) + b"".join(p + struct.pack("<I", s) for p, s in pq_inputs)
+            + cs(len(pq_outputs)) + b"".join(pq_outputs),
+        )
+        return H(
+            b"ZTxIdTranspaH_v7",
+            H(b"ZTxIdPrevoutHash", b"".join(p for p, _ in inputs))
+            + H(b"ZTxIdSequencHash", b"".join(struct.pack("<I", s) for _, s in inputs))
+            + H(b"ZTxIdOutputsHash", b"".join(outputs))
+            + pq + lock_time,
+        )
+
+    def transparent_auth_digest(payload, n_inputs, variant0_only):
+        # Legacy records come first; every record after them belongs to a PQ input.
+        r = oracle.R(payload)
+        parts = []
+        while r.i < len(r.b):
+            info = oracle.sighash_info(r, variant0_only)
+            script = r.take(r.cs())
+            parts.append(info + cs(len(script)) + script)
+        assert len(parts) >= n_inputs, "fewer authorizing records than legacy inputs"
+        pq = H(b"ZTxAuthPqTrnHash", b"".join(parts[n_inputs:]))
+        return H(b"ZTxAuthTransHash", b"".join(parts[:n_inputs]) + pq)
+
+    def digests(tx, variant0_only=True):
+        # The pinned digest dispatcher passes only the legacy input count.
+        # Check both authorizing sequences against their effecting counts first.
+        _, _, _, effects, auths = oracle.parse(tx)
+        payloads = {t: p for t, _, p in effects}
+        for t, _, payload in auths:
+            if t == 0:
+                inputs, _, pq_inputs, _, _ = transparent_lists(payloads[0])
+                r = oracle.R(payload)
+                for _ in range(len(inputs) + len(pq_inputs)):
+                    oracle.sighash_info(r, variant0_only)
+                    r.take(r.cs())
+                r.done()
+        return old_digests(tx, variant0_only)
+
+    def signature_digest(txid, amounts, scripts, t, v, context, pq_coins=()):
+        amounts_digest = H(b"ZTxTrAmountsHash", b"".join(struct.pack("<q", a) for a in amounts))
+        scripts_digest = H(b"ZTxTrScriptsHash", b"".join(cs(len(s)) + s for s in scripts))
+        pq_digest = H(b"ZTxPqSpentOutHsh", b"".join(pq_coins))
+        return H(
+            b"ZcashSigHash_v7_",
+            b"\x00" + txid + amounts_digest + scripts_digest + pq_digest + cs(t) + cs(v) + context,
+        )
+
+    oracle.transparent_effects = transparent
+    oracle.transparent_effects_digest = transparent_digest
+    oracle.transparent_auth_digest = transparent_auth_digest
+    oracle.digests = digests
+    oracle.signature_digest = signature_digest
     return oracle
 
 
