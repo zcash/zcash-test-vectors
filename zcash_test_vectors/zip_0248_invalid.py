@@ -183,7 +183,7 @@ def vectors(rand):
 
     # Transparent
 
-    r = Raw(S()); r.add(r.effects, TRANSPARENT, write_compact_size(0) + write_compact_size(0))
+    r = Raw(S()); r.add(r.effects, TRANSPARENT, write_compact_size(0) * 4)
     case('transparent_empty_effects', 'bundle_parse',
          'Transparent Bundle: an effecting entry has at least one input or output', r,
          required_bundle_types=(TRANSPARENT,))

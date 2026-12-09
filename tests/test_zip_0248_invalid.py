@@ -8,7 +8,7 @@ import subprocess
 import sys
 import unittest
 
-from zcash_test_vectors.zip_0248_zakura import current_draft_oracle, encode
+from zcash_test_vectors.zip_0248_zakura import encode, pq_draft_oracle
 
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE_PARSE_TYPES = {
@@ -44,7 +44,7 @@ class Zip248InvalidTests(unittest.TestCase):
         ))
         fields = cls.generated[1][0].split(", ")
         cls.vectors = [dict(zip(fields, row)) for row in cls.generated[2:]]
-        cls.oracle = current_draft_oracle()
+        cls.oracle = pq_draft_oracle()
 
     def parse_envelope(self, tx):
         header, branch, deltas, effects, auths = self.oracle.parse(tx)

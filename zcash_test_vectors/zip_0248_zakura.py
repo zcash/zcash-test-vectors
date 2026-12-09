@@ -129,6 +129,75 @@ def current_draft_oracle():
     return oracle
 
 
+
+def pq_draft_oracle():
+    """`current_draft_oracle` with the PQ transparent lists that ZIP 248 adds for ZIP 273."""
+    oracle = current_draft_oracle()
+    H = oracle.H
+    cs = oracle.cs
+
+    def transparent_lists(payload):
+        r = oracle.R(payload)
+        inputs = [(r.take(36), r.u32()) for _ in range(r.cs())]
+        outputs = []
+        for _ in range(r.cs()):
+            value = r.take(8)
+            script = r.take(r.cs())
+            outputs.append(value + cs(len(script)) + script)
+        pq_inputs = [(r.take(36), r.u32()) for _ in range(r.cs())]
+        # A format 0 PQ output: value, format, scheme and a 32-byte commitment.
+        pq_outputs = [r.take(42) for _ in range(r.cs())]
+        lock_time = r.take(4) if inputs or pq_inputs else b""
+        r.done()
+        return inputs, outputs, pq_inputs, pq_outputs, lock_time
+
+    def transparent(payload):
+        inputs, outputs, _, _, _ = transparent_lists(payload)
+        return inputs, outputs
+
+    def transparent_digest(payload):
+        inputs, outputs, pq_inputs, pq_outputs, lock_time = transparent_lists(payload)
+        pq = H(
+            b"ZTxIdPqTrnspHash",
+            cs(len(pq_inputs)) + b"".join(p + struct.pack("<I", s) for p, s in pq_inputs)
+            + cs(len(pq_outputs)) + b"".join(pq_outputs),
+        )
+        return H(
+            b"ZTxIdTranspaH_v7",
+            H(b"ZTxIdPrevoutHash", b"".join(p for p, _ in inputs))
+            + H(b"ZTxIdSequencHash", b"".join(struct.pack("<I", s) for _, s in inputs))
+            + H(b"ZTxIdOutputsHash", b"".join(outputs))
+            + pq + lock_time,
+        )
+
+    def transparent_auth_digest(payload, n_inputs, variant0_only):
+        # Legacy records come first; every record after them belongs to a PQ input.
+        r = oracle.R(payload)
+        parts = []
+        while r.i < len(r.b):
+            info = oracle.sighash_info(r, variant0_only)
+            script = r.take(r.cs())
+            parts.append(info + cs(len(script)) + script)
+        assert len(parts) >= n_inputs, "fewer authorizing records than legacy inputs"
+        pq = H(b"ZTxAuthPqTrnHash", b"".join(parts[n_inputs:]))
+        return H(b"ZTxAuthTransHash", b"".join(parts[:n_inputs]) + pq)
+
+    def signature_digest(txid, amounts, scripts, t, v, context, pq_coins=()):
+        amounts_digest = H(b"ZTxTrAmountsHash", b"".join(struct.pack("<q", a) for a in amounts))
+        scripts_digest = H(b"ZTxTrScriptsHash", b"".join(cs(len(s)) + s for s in scripts))
+        pq_digest = H(b"ZTxPqSpentOutHsh", b"".join(pq_coins))
+        return H(
+            b"ZcashSigHash_v7_",
+            b"\x00" + txid + amounts_digest + scripts_digest + pq_digest + cs(t) + cs(v) + context,
+        )
+
+    oracle.transparent_effects = transparent
+    oracle.transparent_effects_digest = transparent_digest
+    oracle.transparent_auth_digest = transparent_auth_digest
+    oracle.signature_digest = signature_digest
+    return oracle
+
+
 def corpus():
     for name, expected in REFERENCE_HASHES.items():
         if hashlib.sha256((ROOT / "zakura" / name).read_bytes()).hexdigest() != expected:
