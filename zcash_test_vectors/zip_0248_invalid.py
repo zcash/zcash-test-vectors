@@ -323,7 +323,7 @@ def vectors(rand):
 
     case('coinbase_lockbox_unassigned', 'consensus',
          'Cross-bundle and chain-context rules: every lockboxId is assigned in the Lockbox Identifier Registry',
-         cb_with(coinbase_effecting(3500000, 156250000, [(0, 18750000), (2, 12500000)], b'', [], None)))
+         cb_with(coinbase_effecting(3500000, 156250000, [(2, 18750000)], b'', [], None)))
 
     # A coinbase whose transparent bundle spends an input; the output grows to keep the balance.
     tx = CB(0); r = Raw(tx)

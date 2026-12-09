@@ -7,7 +7,7 @@ import subprocess
 import sys
 import unittest
 
-from zcash_test_vectors.zip_0248_zakura import pq_draft_oracle
+from zcash_test_vectors.zip_0248_zakura import encode, pq_draft_oracle
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -24,6 +24,41 @@ class Zip248TransactionTests(unittest.TestCase):
     def test_frozen_vectors(self):
         frozen = json.loads((ROOT / "test-vectors/json/zip_0248_tx.json").read_text())
         self.assertEqual(self.generated, frozen)
+
+    def test_reference_rejects_authorization_count_mismatches(self):
+        oracle = pq_draft_oracle()
+        fields = self.generated[1][0].split(", ")
+        for row in self.generated[2:]:
+            vector = dict(zip(fields, row))
+            count = len(vector["amounts"]) + len(vector["pq_spent_coins"])
+            if not count:
+                continue
+            header, _, deltas, effects, auths = oracle.parse(bytes.fromhex(vector["tx"]))
+            payload = next(p for kind, _, p in auths if kind == 0)
+            reader = oracle.R(payload)
+            records = []
+            for _ in range(count):
+                start = reader.i
+                oracle.sighash_info(reader, True)
+                reader.take(reader.cs())
+                records.append(payload[start:reader.i])
+            reader.done()
+            for name, changed in (
+                ("empty", b""),
+                ("missing_record", b"".join(records[:-1])),
+                ("extra_record", payload + b"\x01\x00\x00"),
+                ("trailing_byte", payload + b"\x00"),
+            ):
+                with (
+                    self.subTest(scenario=vector["scenario"], mutation=name),
+                    self.assertRaises(AssertionError),
+                ):
+                    tx = encode(
+                        oracle, header, deltas, effects,
+                        [(kind, variant, changed if kind == 0 else p)
+                         for kind, variant, p in auths],
+                    )
+                    oracle.digests(tx)
 
     def test_reference_digests(self):
         oracle = pq_draft_oracle()

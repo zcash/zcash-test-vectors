@@ -135,6 +135,7 @@ def pq_draft_oracle():
     oracle = current_draft_oracle()
     H = oracle.H
     cs = oracle.cs
+    old_digests = oracle.digests
 
     def transparent_lists(payload):
         r = oracle.R(payload)
@@ -182,6 +183,21 @@ def pq_draft_oracle():
         pq = H(b"ZTxAuthPqTrnHash", b"".join(parts[n_inputs:]))
         return H(b"ZTxAuthTransHash", b"".join(parts[:n_inputs]) + pq)
 
+    def digests(tx, variant0_only=True):
+        # The pinned digest dispatcher passes only the legacy input count.
+        # Check both authorizing sequences against their effecting counts first.
+        _, _, _, effects, auths = oracle.parse(tx)
+        payloads = {t: p for t, _, p in effects}
+        for t, _, payload in auths:
+            if t == 0:
+                inputs, _, pq_inputs, _, _ = transparent_lists(payloads[0])
+                r = oracle.R(payload)
+                for _ in range(len(inputs) + len(pq_inputs)):
+                    oracle.sighash_info(r, variant0_only)
+                    r.take(r.cs())
+                r.done()
+        return old_digests(tx, variant0_only)
+
     def signature_digest(txid, amounts, scripts, t, v, context, pq_coins=()):
         amounts_digest = H(b"ZTxTrAmountsHash", b"".join(struct.pack("<q", a) for a in amounts))
         scripts_digest = H(b"ZTxTrScriptsHash", b"".join(cs(len(s)) + s for s in scripts))
@@ -194,6 +210,7 @@ def pq_draft_oracle():
     oracle.transparent_effects = transparent
     oracle.transparent_effects_digest = transparent_digest
     oracle.transparent_auth_digest = transparent_auth_digest
+    oracle.digests = digests
     oracle.signature_digest = signature_digest
     return oracle
 

@@ -97,6 +97,24 @@ class Zip248InvalidTests(unittest.TestCase):
                     kinds = {kind for kind, _, _ in effects}
                     self.assertTrue(set(vector["required_bundle_types"]) <= kinds)
 
+    def test_unassigned_lockbox_preserves_coinbase_balance(self):
+        vector = next(v for v in self.vectors if v["name"] == "coinbase_lockbox_unassigned")
+        tx = bytes.fromhex(vector["tx"])
+        _, _, deltas, effects, _ = self.parse_envelope(tx)
+        payload = next(p for kind, _, p in effects if kind == 1)
+        self.oracle.coinbase_effects_digest(payload, check_values=True)
+        reader = self.oracle.R(payload)
+        reader.u32()
+        subsidy = reader.u64()
+        deposits = [(reader.cs(), reader.u64()) for _ in range(reader.cs())]
+        self.assertTrue(any(lockbox not in {0, 1} for lockbox, _ in deposits))
+        delta = {kind: value for kind, _, value in deltas}
+        self.assertEqual(
+            delta[1],
+            subsidy - sum(value for _, value in deposits) - delta.get(5, 0) * 6 // 10,
+        )
+        self.oracle.check_plausible(tx, [])
+
     def test_empty_orchard_has_no_flags_and_has_auth_entry(self):
         vector = next(v for v in self.vectors if v["name"] == "orchard_empty_bundle")
         header, _, deltas, effects, auths = self.parse_envelope(bytes.fromhex(vector["tx"]))
