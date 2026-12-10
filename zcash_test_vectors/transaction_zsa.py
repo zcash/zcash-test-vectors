@@ -1,11 +1,12 @@
 import struct
 
-from zcash_test_vectors.bip340_reference import schnorr_sign
+from zcash_test_vectors.bip340_reference import schnorr_sign, schnorr_verify
 from zcash_test_vectors.ironwood_zsa.issuance_auth_sig import encode_issue_auth_sig
 from zcash_test_vectors.zip_0143 import SIGHASH_ALL
 from .orchard.key_components import FullViewingKey, SpendingKey
 from .orchard.pallas import Fp as PallasBase, Point
 from .ironwood_zsa.key_components import IssuanceKeys, ZSA_BIP340_SIG_SCHEME
+from .ironwood_zsa.note import derive_issued_rho
 from .ironwood_zsa.digests import NUZSA_VERSION_GROUP_ID, NUZSA_TX_VERSION_BYTES, signature_digest_zsa
 from .ironwood_zsa.asset_base import zsa_value_base, asset_digest, encode_asset_id, get_random_unicode_bytes, asset_desc_digest
 from .utils import leos2ip
@@ -30,6 +31,13 @@ IRONWOOD_ZSA_PER_ACTION_PROOF_SIZE = 2272
 
 # ZIP 226 constrains the maximum amount that can be burnt to MAX_BURN_VALUE.
 MAX_BURN_VALUE = 2**63 - 1
+
+# ZIP 227 caps the total issued supply of any Asset at MAX_ISSUE.
+MAX_ISSUE = 2**64 - 1
+
+# ZIP 227 reference notes go to the default address of the all-zero Orchard spending key.
+_ref_fvk = FullViewingKey.from_spending_key(SpendingKey(bytes(32)))
+REFERENCE_NOTE_RECIPIENT = _ref_fvk.default_d() + bytes(_ref_fvk.default_pkd())
 
 
 def ironwood_zsa_proof_size(num_actions):
@@ -59,15 +67,20 @@ class AssetBurnDescription(object):
 
 
 class IssueActionDescription(object):
-    def __init__(self, rand):
+    def __init__(self, rand, nf, i_a):
         self.assetDescSize = rand.u32() % 512 + 1
         self.asset_desc_hash = asset_desc_digest(get_random_unicode_bytes(self.assetDescSize, rand))
         self.vNotes = []
-        for _ in range(rand.u8() % 5):
-            self.vNotes.append(IssueNoteDescription(rand))
+        remaining = MAX_ISSUE  # The note values of an action must not sum past MAX_ISSUE.
+        for i_n in range(rand.u8() % 5):
+            # Note 0 is the reference note of the Asset's first issuance: value 0, fixed recipient.
+            self.vNotes.append(IssueNoteDescription(rand, nf, i_a, i_n, remaining if i_n else 0))
+            remaining -= self.vNotes[-1].value
+        if self.vNotes:
+            self.vNotes[0].recipient = REFERENCE_NOTE_RECIPIENT
         self.flagsIssuance = rand.u8() & 1  # Only one bit is reserved for the finalize flag currently
         if len(self.vNotes) == 0:
-            # The only time we can have no IssueNotes in an IssueAction is when the finalize flag is being set.
+            # nNotes = 0 only finalizes an Asset that was issued earlier, so the finalize flag must be set.
             self.flagsIssuance = 1
 
     def __bytes__(self):
@@ -84,11 +97,11 @@ class IssueActionDescription(object):
 
 
 class IssueNoteDescription(object):
-    def __init__(self, rand):
+    def __init__(self, rand, nf, i_a, i_n, max_value):
         fvk_r = FullViewingKey.from_spending_key(SpendingKey(rand.b(32)))
         self.recipient = fvk_r.default_d() + bytes(fvk_r.default_pkd())
-        self.value = rand.u64()
-        self.rho = Point.rand(rand).extract()
+        self.value = rand.u64() % (max_value + 1)
+        self.rho = derive_issued_rho(nf, i_a, i_n)
         self.rseed = rand.b(32)
 
     def __bytes__(self):
@@ -133,7 +146,6 @@ class ActionGroupDescription(object):
                 self.vAssetBurnIronwoodZSA.append(AssetBurnDescription(rand))
 
         self.proofsIronwood = rand.b(ironwood_zsa_proof_size(len(self.vActionsIronwood)))
-
 
     def __bytes__(self):
         ret = b''
@@ -184,11 +196,13 @@ class TransactionZSA(TransactionBase):
         # We cannot have issuance without an IronwoodZSA bundle.
         assert have_ironwood_zsa or not have_issuance
 
+        # We cannot have burns when enableZSA is 0, since a Custom Asset burn cannot balance.
+        assert enable_zsa or not have_burn
+
         # The Header and Transparent Fields are initialized in the super class.
         super().__init__(rand, have_transparent_in, have_transparent_out, is_coinbase)
 
         self.vSighashInfo = [sighash_info] * len(self.vin) # Transparent SighashInfo
-
 
         # Common Transaction Fields
         self.nVersionGroupId = NUZSA_VERSION_GROUP_ID
@@ -223,8 +237,10 @@ class TransactionZSA(TransactionBase):
         if have_issuance:
             self.isk = rand.b(32)
             self.issuer = IssuanceKeys(self.isk).ik_encoding
-            for _ in range(rand.u8() % 5 + 1):
-                self.vIssueActions.append(IssueActionDescription(rand))
+            # ZIP 227: Issue Note rho values are derived from the first Action's nullifier.
+            nf = self.vActionGroupsIronwood[0].vActionsIronwood[0].nullifier
+            for i_a in range(rand.u8() % 5 + 1):
+                self.vIssueActions.append(IssueActionDescription(rand, nf, i_a))
 
             self.t_inputs = [TransparentInput(nIn, rand) for nIn in range(len(self.vin))]
             sighash = signature_digest_zsa(self, self.t_inputs, SIGHASH_ALL, None)
@@ -310,6 +326,9 @@ def main():
             tx = TransactionZSA(rand, consensus_branch_id, SIGHASH_INFO_V0, *choice)
             txs.append(tx)
             populate_test_vector(rand, test_vectors, tx, True)
+            # issueAuthSig must verify against the published sighash_shielded (strip the scheme bytes).
+            if tx.vIssueActions:
+                assert schnorr_verify(test_vectors[-1]['sighash_shielded'], tx.issuer[1:], tx.issueAuthSig[1:])
 
     assert any(tx.valueBalanceIronwood > 0 for tx in txs)
     assert any(tx.valueBalanceIronwood < 0 for tx in txs)

@@ -1,17 +1,21 @@
 import struct
 
-from .asset_base import native_asset
 from .commitments import note_commit
 from ..orchard.key_components import diversify_hash, prf_expand
 from ..orchard.note import OrchardNote, OrchardNotePlaintext
-from ..orchard.utils import to_scalar
+from ..orchard.utils import to_base, to_scalar
 from ..utils import i2leosp, leos2bsp
+
+
+# ZIP 227 DeriveIssuedRho(nf_{0,0}, index_Action, index_Note).
+def derive_issued_rho(nf, i_a, i_n):
+    return to_base(prf_expand(bytes(nf), b'\x84' + i2leosp(32, i_a) + i2leosp(32, i_n)))
 
 
 class OrchardZSANote(OrchardNote):
     def __init__(self, d, pk_d, v, asset, rho, rseed):
         super().__init__(d, pk_d, v, rho, rseed)
-        self.asset = asset
+        self.asset = bytes(asset)  # Accept a Point or its 32-byte encoding; store the bytes.
 
     def __eq__(self, other):
         if other is None:
@@ -50,29 +54,12 @@ class OrchardZSANotePlaintext(OrchardNotePlaintext):
     def __init__(self, d, v, rseed, asset, memo):
         super().__init__(d, v, rseed, memo)
         self.leadbyte = bytes.fromhex('f0')
-        self.asset = asset
+        self.asset = bytes(asset)  # Accept a Point or its 32-byte encoding; store the bytes.
 
     @staticmethod
     def from_bytes(buf):
-        leadbyte = buf[0]
-        if leadbyte in (2, 3):
-            return OrchardZSANotePlaintext._from_bytes_orchard(buf)
-        if leadbyte == 0xf0:
-            return OrchardZSANotePlaintext._from_bytes_zsa(buf)
-        raise ValueError("invalid lead byte")
-
-    @staticmethod
-    def _from_bytes_orchard(buf):
-        return OrchardZSANotePlaintext(
-            buf[1:12],      # d
-            struct.unpack('<Q', buf[12:20])[0],  # v
-            buf[20:52],     # rseed
-            native_asset(), # asset
-            buf[52:564],    # memo
-        )
-
-    @staticmethod
-    def _from_bytes_zsa(buf):
+        if buf[0] != 0xf0:  # vZSA allows only lead byte 0xF0.
+            raise ValueError("invalid lead byte")
         return OrchardZSANotePlaintext(
             buf[1:12],   # d
             struct.unpack('<Q', buf[12:20])[0],  # v

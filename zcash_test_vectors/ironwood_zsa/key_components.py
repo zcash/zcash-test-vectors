@@ -68,6 +68,7 @@ def main():
             k.note_rho,
             k.note_rseed,
         )
+        # note_cm uses the original Orchard rcm, so note_cmx (its x-coordinate) matches a real note only for the native asset.
         note_cm = note.note_commitment()
         note_rcm_zsa = note.qr_rcm()
         note_cm_zsa = note.qr_note_commitment()
