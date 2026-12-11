@@ -14,6 +14,12 @@ REFERENCE_HASHES = {
     "oracle.py": "d4df29d61743bfbcf10fb8889e453560da2effc3e718ae86081597d59c770fb3",
     "vectors.rs": "cacc9fea8b74e8e290ace9f78146e40795b18354d555d1bc4792671b3fc96145",
 }
+# The reference's personalizations that the current ZIP 248 draft replaces. Each
+# reference personalization is used only for the digest that the replacement names.
+CURRENT_PERSONALIZATIONS = {
+    b"ZTxIdHeadersHash": b"ZTxIdHeadersH_v7",
+    b"ZTxAuthTransHash": b"ZTxAuthTransH_v7",
+}
 # Local NU8 fixture identifiers, not protocol assignments.
 VERSION_GROUP_ID = 0x6E755F38
 BRANCH_ID = 0xFFFFFFFB
@@ -93,9 +99,7 @@ def current_draft_oracle():
         return old_hash(b"ZTxIdTranspaH_v7", prevouts + sequences + outputs + lock_time)
 
     def hash_current(person, data=b""):
-        if person == b"ZTxIdHeadersHash":
-            person = b"ZTxIdHeadersH_v7"
-        return old_hash(person, data)
+        return old_hash(CURRENT_PERSONALIZATIONS.get(person, person), data)
 
     def coinbase_digest(payload, check_values=False):
         r = oracle.R(payload)
@@ -181,7 +185,7 @@ def pq_draft_oracle():
             parts.append(info + cs(len(script)) + script)
         assert len(parts) >= n_inputs, "fewer authorizing records than legacy inputs"
         pq = H(b"ZTxAuthPqTrnHash", b"".join(parts[n_inputs:]))
-        return H(b"ZTxAuthTransHash", b"".join(parts[:n_inputs]) + pq)
+        return H(b"ZTxAuthTransH_v7", b"".join(parts[:n_inputs]) + pq)
 
     def digests(tx, variant0_only=True):
         # The pinned digest dispatcher passes only the legacy input count.

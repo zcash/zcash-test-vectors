@@ -169,7 +169,7 @@ def pq_auth_digest(scripts):
 def transparent_auth(scripts, *, pq_scripts=()):
     """A.1.0: legacy authorizing records followed by the PQ child digest."""
     return h(
-        b"ZTxAuthTransHash",
+        b"ZTxAuthTransH_v7",
         b"".join(SIGHASH_INFO + vector(script) for script in scripts) + pq_auth_digest(pq_scripts),
     )
 
@@ -521,9 +521,9 @@ EXPECTED = {
     "empty.auth": "a5891b683e8e0a1d1ace1b32fda78f7e99d343d5fe9f26cb8489fbe18a0e2291",
     "fee.txid": "71c3c36f686cead588252a0c5dbf32acdd01616c283bb109c48ac22b08413afd",
     "transparent.effects-leaf": "02745bd587eb61c26a06dbabc36091862210ae2659a8c8baa1444d0b76dac389",
-    "transparent.auth-leaf": "35d4b1a137e4450e4c0c80b3088e2c3faca8bfcbcbca380bb305898e7853b31c",
+    "transparent.auth-leaf": "4abb958f177da0ff543f30c03b75e037ad4acdd1905e4d6360e26e0658be178f",
     "transparent.txid": "098e682563e073c55a8d8b789469e2afd4b1f6ac911d10eeca2abf4102c161bd",
-    "transparent.auth": "33c94ced49250111183486755a69939f5f54189411efe54780252bccae38d8ef",
+    "transparent.auth": "df4276f821e13d2ffcf85740200d133d20689c8175f8df1c3d2afddfd9f21351",
     "sapling.effects-leaf": "16a3caaed6dfd7632ded63cb25e46c1d03ee5ac04839e47c402097dbde20e063",
     "sapling.auth-leaf": "5a94a38f38984169af8bf7379e580376b76ad791917dc46fcc92c893d738aca6",
     "sapling.spends": "c1402185efee34caedd8e93cb2194686cd7b1e4373499257c7b8a74f85e5f381",
@@ -556,11 +556,11 @@ PREIMAGE_EXPECTED = {
     "sapling-output-only.txid": "79b7f61045c6ecbf77f8682f4150788d6d9963f1a1cb7b955676d2d501293afc",
     "sapling-output-only.auth": "57421a6ac6726d64b0d909f9bb55830b35af486e325f51563859996f591089df",
     "transparent-input-only.txid": "66d687248916d8a9deb7a19bc478f705da62c3a77dbb7187782afdb39936f97c",
-    "transparent-input-only.auth": "8106bb90e40616e6ca18151ed6bcbb92cf49820f15f43dfc8c90ac8cb5291d79",
+    "transparent-input-only.auth": "6505e726051699bde80a7b920b8bf859a57895928495368228a40add08f6941c",
     "transparent-output-only.txid": "fba8b55c85faf8c81257e63f5c69cc828fff838be6ebfa72a6577f5341540b7d",
     "transparent-output-only.auth": "a5891b683e8e0a1d1ace1b32fda78f7e99d343d5fe9f26cb8489fbe18a0e2291",
     "multi-bundle.txid": "a753c98c50349b314852b6bc12022a2dbcef644d76589c13cb5dd9fe121dde96",
-    "multi-bundle.auth": "a3f85c2482b9673d6857f458486c6428ce0b7c3255a00e13509f055ff2ae05c6",
+    "multi-bundle.auth": "846ce02feb7c6630d8565adbe35e2ddcbbb143118dcfdde9cc080e15fb482b4f",
     "signature-no-inputs.sapling-binding": "1ccf150153347744103f725636da7338d8f192ffc50e4960ce43ac27ed773da9",
     "signature-no-inputs.ironwood-binding": "2912f25525246d1979324925df359715847df813131720ebe9cc57550ae9748c",
     "signature-encoding.transparent-0": "79d845a56c8d792627920877cfbabdd2f266a4ef9d3365139b0532cd8123c4fc",
@@ -603,7 +603,7 @@ NULL_PREVOUT_EXPECTED = {
 
 PQ_EXPECTED = {
     "pq-mixed.txid": "3ce27c35d8907ed6ff76275e03cfba3bcc04c4d95124132e4019af0918a6461c",
-    "pq-mixed.auth": "5626ef992f44cfeeae353f0af2031bd467404ef4a68ad2c068405aa5980660ff",
+    "pq-mixed.auth": "e7f53fdc2b41a2b106738969a901746c30cdceabe8e3183e75bc55dd676aad40",
     "pq-mixed.pq-effects": "95f4efb4c51aad36f242d30f968f0f7205639f77ce7836461afef7ce0e3fc82d",
     "pq-mixed.pq-auth": "1adbdf3938ba6728490f9dd90a39cac4f2eeeb8c0428fc234fb282885a12a856",
     "pq-mixed.pq-spent": "37b038035a4e42df04350d34ce4a6bfd005961d3e3501e711fde92e48d0bc1bc",

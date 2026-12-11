@@ -38,7 +38,9 @@ The adapter:
 - replaces the coinbase `lockboxValue` with `mLockboxDeposits`, as in `zcash/zips`
   revision `d9a4404fa35331f41c07dba34a0cd7aabad74dc2` (#1502): a single deposit into
   lockbox identifier 0, or no entry when the value is zero;
-- uses `ZTxIdHeadersH_v7` and `ZTxIdTranspaH_v7`.
+- uses `ZTxIdHeadersH_v7`, `ZTxIdTranspaH_v7`, and, for the transparent
+  authorizing digest, `ZTxAuthTransH_v7`, as in [ZIP 248 at `2dc7aa77`](https://github.com/zcash/zips/blob/2dc7aa7756573df7a02db37bd1b706476fb327ac/zips/zip-0248.rst)
+  (zcash/zips#1556).
 
 Without transparent inputs, the source draft's header lock time has no effect.
 The adapter omits it even when it is nonzero, whether the transparent bundle is
