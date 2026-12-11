@@ -31,14 +31,28 @@ define them. The specification references are pinned to `zcash/zips` revision
 | `COINBASE` | 0 | 0 | 0 | 1 |
 
 The transactions use the assigned version group ID `0x8787A320` and the assigned
-NU8 branch ID `0x42E13092`, so they need no adaptation. Generation recomputes each
-transaction's identifier and authorizing data commitment with the reference oracle,
-checks them against the pinned values, and emits the wire bytes with both digests.
-The unit tests independently parse all five wire fixtures, without Zakura's parser,
-and recompute their transaction identifiers and authorizing data commitments with
-`zip_0248.py`'s hash functions. They also check that its transparent digests reproduce
-the reference's PQ effects digest, transparent effects digest and transparent
-authorizing data digest for the mixed vector.
+NU8 branch ID `0x42E13092`, so their wire bytes need no adaptation. Generation
+recomputes each transaction's identifier and authorizing data commitment with the
+reference oracle and checks them against the pinned values.
+
+The reference personalizes the transparent authorizing digest (A.1.0) with
+`ZTxAuthTransHash`. [ZIP 248 at `2dc7aa77`](https://github.com/zcash/zips/blob/2dc7aa7756573df7a02db37bd1b706476fb327ac/zips/zip-0248.rst) (zcash/zips#1556) specifies
+`ZTxAuthTransH_v7` for that digest. The
+generator therefore loads a second copy of the unmodified oracle, which hashes with
+`ZTxAuthTransH_v7` in place of `ZTxAuthTransHash`. With that copy it recomputes each
+authorizing data commitment, and it checks that each transaction identifier is
+unchanged. It emits the wire bytes, the pinned transaction identifier, and the
+recomputed authorizing data commitment.
+
+The unit tests independently parse all five wire fixtures, without Zakura's parser.
+With `zip_0248.py`'s hash functions, they recompute each transaction identifier and
+check it against the pinned value. They also recompute each authorizing data
+commitment and check it against the generated value. For the mixed vector, they check
+that `zip_0248.py`'s transparent digests reproduce the reference's PQ effects digest
+and transparent effects digest. They also check that the reference oracle reproduces
+the pinned transparent authorizing digest from the mixed vector's authorizing data.
+Under `ZTxAuthTransH_v7`, the reference oracle and `zip_0248.py` must produce the
+same transparent authorizing digest from that data.
 
 Each legacy input spends 1,000 zatoshis locked by `OP_1`. The PQ inputs spend the
 format 0, scheme 1 coins `(700, 0x33…)` and `(800, 0x44…)`, in input order. The

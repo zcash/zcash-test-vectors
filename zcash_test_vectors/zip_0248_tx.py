@@ -181,7 +181,7 @@ class TransparentBundle(object):
     def auth_digest(self):
         legacy = b''.join(i.auth() for i in self.inputs)
         return blake2b_256(
-            b'ZTxAuthTransHash',
+            b'ZTxAuthTransH_v7',
             legacy + pq_auth_digest([i.scriptSig.raw() for i in self.pq_inputs]),
         )
 

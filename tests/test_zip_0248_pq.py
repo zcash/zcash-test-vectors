@@ -173,6 +173,7 @@ class PqCorpusTests(unittest.TestCase):
                     for _ in range(count(stream))]
 
         values = check.constants((check.ROOT / "pq/pq_vectors.rs").read_text())
+        generated = {vector["name"]: vector for vector in check.corpus()}
         for name, *_ in check.VECTORS:
             with self.subTest(vector=name):
                 stream = io.BytesIO(bytes.fromhex(values[f"{name}_TX"]))
@@ -219,11 +220,12 @@ class PqCorpusTests(unittest.TestCase):
                     )))
                 nodes = zip_0248.transaction(deltas, effects, auth, expiry)
                 self.assertEqual(nodes["txid"].hex(), values[f"{name}_TXID"])
-                self.assertEqual(nodes["auth"].hex(), values[f"{name}_AUTH_COMMITMENT"])
+                self.assertEqual(nodes["auth"], generated[name]["auth_digest"])
 
     def test_the_mixed_vector_matches_this_generator(self):
         """This generator's own transparent digests reproduce the reference oracle's
-        commitments to the mixed vector's PQ lists."""
+        commitments to the mixed vector's PQ lists, with the current draft's
+        personalization of the transparent authorizing digest."""
         values = check.constants((check.ROOT / "pq/pq_vectors.rs").read_text())
         pq_inputs = [(zip_0248.outpoint(2, 5), 0xFFFFFFFE), (zip_0248.outpoint(3, 1), 0)]
         pq_outputs = [zip_0248.pq_coin(400, zip_0248.repeat(0x11)),
@@ -240,11 +242,20 @@ class PqCorpusTests(unittest.TestCase):
             ).hex(),
             values["TRANSPARENT_EFFECTS_DIGEST"],
         )
+        scripts = [b"\x51"]
+        pq_scripts = [bytes.fromhex("02aabb0151"), bytes.fromhex("0151")]
+        payload = b"".join(
+            zip_0248.SIGHASH_INFO + zip_0248.vector(script) for script in scripts + pq_scripts
+        )
+        counts = (len(scripts), len(pq_scripts))
+        source = (check.ROOT / "pq/oracle.py").read_bytes()
         self.assertEqual(
-            zip_0248.transparent_auth(
-                [b"\x51"], pq_scripts=[bytes.fromhex("02aabb0151"), bytes.fromhex("0151")]
-            ).hex(),
+            check.load_oracle(source).transparent_auth_digest(payload, counts, True).hex(),
             values["TRANSPARENT_AUTH_DIGEST"],
+        )
+        self.assertEqual(
+            zip_0248.transparent_auth(scripts, pq_scripts=pq_scripts),
+            check.current_oracle(source).transparent_auth_digest(payload, counts, True),
         )
 
 

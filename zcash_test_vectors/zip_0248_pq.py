@@ -3,7 +3,10 @@
 
 The corpus and its oracle come from a separate implementation of ZIPs 248 and 273. Its
 transactions use the current ZIP 248 wire format, the assigned version group ID and the
-assigned NU8 branch ID, so they need no adaptation. Usage and coverage: zip_0248_pq.md.
+assigned NU8 branch ID, so their wire bytes need no adaptation. The current ZIP 248
+draft personalizes the transparent authorizing digest differently from the reference,
+so generation recomputes each authorizing data commitment after it checks the pinned
+one. Usage and coverage: zip_0248_pq.md.
 """
 
 import hashlib
@@ -20,6 +23,10 @@ REFERENCE_HASHES = {
     "oracle.py": "9a2c736e93f7b5f4796b047f121b3a96f72d5d2347ef8d8e42bb821b77244084",
     "pq_vectors.rs": "cb1c51b85f1a7cb74205541d45eadc27b519f1e9b67bc9af18088e18a76e90a9",
 }
+
+# The reference's personalizations that the current ZIP 248 draft replaces. The reference
+# oracle uses `ZTxAuthTransHash` only for the transparent authorizing digest (A.1.0).
+CURRENT_PERSONALIZATIONS = {b"ZTxAuthTransHash": b"ZTxAuthTransH_v7"}
 
 # The coins the vectors' inputs spend, as the reference builds them: each legacy input
 # spends 1,000 zatoshis locked by `OP_1`, and the PQ inputs spend these format 0, scheme 1
@@ -46,6 +53,19 @@ def load_oracle(source=None):
     # Keep the reference's parsing assertions enabled even under optimized Python.
     exec(compile(source, spec.origin, "exec", optimize=0), module.__dict__)
     return module
+
+
+def current_oracle(source):
+    """Loads the reference oracle from `source` with the personalizations of the current
+    ZIP 248 draft in place of the reference's."""
+    oracle = load_oracle(source)
+    reference_hash = oracle.H
+
+    def current_hash(person, data=b""):
+        return reference_hash(CURRENT_PERSONALIZATIONS.get(person, person), data)
+
+    oracle.H = current_hash
+    return oracle
 
 
 def constants(text):
@@ -78,6 +98,7 @@ def corpus():
             raise ValueError(f"{name} differs from the pinned reference at {REVISION}")
         references[name] = source
     oracle = load_oracle(references["oracle.py"])
+    current = current_oracle(references["oracle.py"])
     values = constants(references["pq_vectors.rs"].decode())
     names = {name[: -len("_TX")] for name in values if name.endswith("_TX")}
     if names != {name for name, *_ in VECTORS}:
@@ -90,6 +111,10 @@ def corpus():
             raise ValueError(f"{name}: txid")
         if auth.hex() != values[f"{name}_AUTH_COMMITMENT"]:
             raise ValueError(f"{name}: authorizing data commitment")
+        # The personalization change affects only authorizing data.
+        current_txid, auth, _ = current.digests(tx)
+        if current_txid != txid:
+            raise ValueError(f"{name}: current txid")
         payloads = dict((t, p) for t, _, p in info["effects"])
         inputs, _, pq, _, _, _ = (
             oracle.transparent_effects(payloads[0]) if 0 in payloads
