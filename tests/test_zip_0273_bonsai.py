@@ -1,0 +1,109 @@
+"""Cross-check the ZIP 273 spend with the pinned ZIP 248 wire oracle."""
+
+from hashlib import blake2b, sha256
+import json
+from pathlib import Path
+import struct
+import unittest
+
+from zcash_test_vectors import zip_0248_pq, zip_0273_bonsai
+from zcash_test_vectors.zip_0248_zakura import encode
+from zcash_test_vectors.zip_0273_data.verify import verify
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "zcash_test_vectors/zip_0273_data"
+
+
+class BonsaiSpendTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.vectors = zip_0273_bonsai.corpus()
+
+    def test_reference_files(self):
+        # Unmodified Bonsai host/verify.py at e0878f9 and the Rust signer's answer.
+        self.assertEqual(
+            sha256((DATA / "verify.py").read_bytes()).hexdigest(),
+            "8421fa8a68ae7353267be6f1aae52f17601d63688e294fff8f613d74a0ca62dd",
+        )
+        self.assertEqual(
+            sha256((DATA / "regular.txt").read_bytes()).hexdigest(),
+            "99ca7aba194c66735e2d66b7c6b148ec41bf63ecbe141bc9202cbdd8db108bd1",
+        )
+
+    def test_spend_digest_from_wire_transaction(self):
+        valid = self.vectors[0]
+        body = b"\x28" + valid["public_key"] + b"\xba"
+        self.assertEqual(valid["body"], body)
+        commitment = blake2b(body, digest_size=32, person=b"ZcashIP273Script").digest()
+        self.assertEqual(valid["commitment"], commitment)
+
+        # Feed a complete, signed v7 transaction to the independent Zakura parser.
+        oracle = zip_0248_pq.load_oracle()
+        header = struct.pack("<IIII", 0x80000007, 0x8787A320, 0x42E13092, 0)
+        prevout = bytes(range(32)) + struct.pack("<I", 0)
+        output = oracle.pq_coin(750_000, 0, 1, commitment)
+        effects = (
+            b"\x00\x00\x01" + prevout + struct.pack("<I", 0xFFFFFFFF)
+            + b"\x01" + output + struct.pack("<I", 0)
+        )
+        script = b"\x4d\x84\x1e" + valid["signature"] + b"\x2a" + body
+        self.assertEqual(len(script), 7858)
+        auth = b"\x01\x00" + oracle.cs(len(script)) + script
+        tx = encode(oracle, header, [(0, 0, 250_000), (5, 0, -250_000)],
+                    [(0, 0, effects)], [(0, 0, auth)])
+        spent = [(1_000_000, 0, 1, commitment)]
+        self.assertEqual(oracle.pq_signature_digests(tx, [], [], spent), [valid["digest"]])
+
+    def test_bonsai_api_takes_the_digest_and_context_separately(self):
+        valid = self.vectors[0]
+        key, signature = valid["public_key"], valid["signature"]
+        self.assertTrue(verify(key, valid["digest"], signature, b"ZcashT"))
+        self.assertFalse(verify(key, valid["digest"], signature))
+        self.assertFalse(verify(key, valid["signing_message"], signature, b"ZcashT"))
+
+    def test_one_change_per_control(self):
+        valid = self.vectors[0]
+        self.assertEqual(valid["name"], "valid")
+        self.assertTrue(valid["signature_valid"])
+        self.assertTrue(valid["valid"])
+        self.assertEqual(valid["context"], b"ZcashT")
+        self.assertEqual(valid["signing_message"], zip_0248_pq.signing_message(valid["digest"]))
+        changes = {
+            "wrong_context": "context",
+            "wrong_message": "digest",
+            "wrong_signature": "signature",
+            "wrong_commitment": "commitment",
+        }
+        self.assertEqual([v["name"] for v in self.vectors[1:]], list(changes))
+        for row in self.vectors[1:]:
+            with self.subTest(name=row["name"]):
+                changed = changes[row["name"]]
+                for field in ("body", "public_key", "commitment", "signature", "digest", "context"):
+                    expected = valid[field]
+                    if field == changed:
+                        expected = expected[:-1] + bytes([expected[-1] ^ 1])
+                    self.assertEqual(row[field], expected)
+                self.assertEqual(row["signing_message"], b"\x00\x06" + row["context"] + row["digest"])
+                self.assertEqual(row["signature_valid"], changed == "commitment")
+                self.assertFalse(row["valid"])
+
+    def test_frozen_json(self):
+        for target in ("json", "zcash"):
+            path = ROOT / "test-vectors" / target / "zip_0273_bonsai.json"
+            data = json.loads(path.read_text())
+            fields = data[1][0].split(", ")
+            self.assertEqual(fields, list(self.vectors[0]))
+            self.assertEqual(len(data) - 2, len(self.vectors))
+            for row, vector in zip(data[2:], self.vectors):
+                with self.subTest(target=target, name=vector["name"]):
+                    expected = []
+                    for field in fields:
+                        value = vector[field]
+                        if target == "zcash" and field in ("commitment", "digest"):
+                            value = value[::-1]
+                        expected.append(value.hex() if isinstance(value, bytes) else value)
+                    self.assertEqual(row, expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
