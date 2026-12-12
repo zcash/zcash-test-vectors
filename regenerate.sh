@@ -52,6 +52,7 @@ case "$2" in
         zip_0248_pq
         zip_0248_tx
         zip_0248_invalid
+        zip_0273_bonsai
         zip_0316
         zip_0320)
     ;;
