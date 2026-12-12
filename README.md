@@ -12,6 +12,9 @@ with their txid, auth digest and every signature digest, and `zip_0248_invalid`
 generates v7 transactions that must be rejected; both are described at the top
 of their generators.
 
+[ZIP 273 Bonsai spending vectors](zip_0273_bonsai.md) cover a signed
+single-key input and four controls for the signature and script commitment.
+
 The generated test vectors are checked into the repository:
 - `test-vectors/json/`: JSON format.
 - `test-vectors/rust/`: Rust format, suitable for copying into a Rust library or
