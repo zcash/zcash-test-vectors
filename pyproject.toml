@@ -66,6 +66,7 @@ bip_0032 = "zcash_test_vectors.transparent.bip_0032:main"
 zip_0048 = "zcash_test_vectors.transparent.zip_0048:main"
 zip_0316 = "zcash_test_vectors.transparent.zip_0316:main"
 zip_0320 = "zcash_test_vectors.transparent.zip_0320:main"
+zip_0320_invalid = "zcash_test_vectors.transparent.zip_0320_invalid:main"
 
 # Sapling test vectors
 sapling_generators = "zcash_test_vectors.sapling.generators:main"
