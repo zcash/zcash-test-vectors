@@ -82,7 +82,7 @@ def signature_hash(scriptCode, tx, nIn, nHashType, amount, consensusBranchId):
         person=b'ZcashSigHash' + struct.pack('<I', consensusBranchId),
     )
 
-    digest.update(struct.pack('<I', tx.version_bytes()))
+    digest.update(struct.pack('<I', tx.version_field()))
     digest.update(struct.pack('<I', tx.nVersionGroupId))
     digest.update(hashPrevouts)
     digest.update(hashSequence)
@@ -92,7 +92,7 @@ def signature_hash(scriptCode, tx, nIn, nHashType, amount, consensusBranchId):
     digest.update(hashShieldedOutputs)
     digest.update(struct.pack('<I', tx.nLockTime))
     digest.update(struct.pack('<I', tx.nExpiryHeight))
-    digest.update(struct.pack('<Q', tx.valueBalance))
+    digest.update(struct.pack('<q', tx.valueBalance))
     digest.update(struct.pack('<I', nHashType))
 
     if nIn != NOT_AN_INPUT:
