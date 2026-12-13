@@ -9,7 +9,7 @@ import base58
 from ..bech32m import bech32_encode, bech32_decode, convertbits, Encoding
 from ..output import render_args, render_tv, Some
 from ..rand import Rand, randbytes
-from ..hd_common import ZCASH_MAIN_COINTYPE, ZCASH_TEST_COINTYPE, hardened
+from ..hd_common import ADDRESS_CONSTANTS, hardened
 from .bip_0032 import ExtendedSecretKey
 
 class HrpMismatch(Exception):
@@ -34,12 +34,6 @@ def decode(hrp_expected, tex_addr):
     if len(p2pkh_bytes) != 20:
         raise InvalidEncoding("ZIP 320 addresses must encode a 20-byte validating key hash")
     return bytes(p2pkh_bytes)
-
-ADDRESS_CONSTANTS = {
-    "mainnet": { "coin_type": ZCASH_MAIN_COINTYPE, "p2pkh_lead": [0x1c, 0xb8], "tex_hrp": "tex" },
-    "testnet": { "coin_type": ZCASH_TEST_COINTYPE, "p2pkh_lead": [0x1d, 0x25], "tex_hrp": "textest" },
-    "regtest": { "coin_type": ZCASH_TEST_COINTYPE, "p2pkh_lead": [0x1d, 0x25], "tex_hrp": "texregtest" },
-}
 
 def main():
     args = render_args()
