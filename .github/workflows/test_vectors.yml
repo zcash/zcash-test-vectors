@@ -47,3 +47,16 @@ jobs:
               | rustc --edition 2021 --crate-type lib - -o "$tmpdir/out"
           done
           rm -rf "$tmpdir"
+
+  zip_0333_reference:
+    name: Check ZIP 333 keys against Bonsai
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compare public keys with the reference implementation
+        run: python3 zip_0333_reference/check.py
