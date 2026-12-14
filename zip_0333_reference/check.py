@@ -23,8 +23,13 @@ def main():
     inputs = "".join("{mode} {k} {s}\n".format(**row) for row in rows)
     result = subprocess.run(
         [
-            "cargo", "run", "--quiet", "--locked", "--release",
-            "--manifest-path", str(CRATE / "Cargo.toml"),
+            "cargo",
+            "run",
+            "--quiet",
+            "--locked",
+            "--release",
+            "--manifest-path",
+            str(CRATE / "Cargo.toml"),
         ],
         input=inputs,
         stdout=subprocess.PIPE,
