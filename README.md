@@ -2,6 +2,9 @@
 
 Code to generate test vectors for various parts of Zcash.
 
+ZIP 333 post-quantum transparent key and receiver derivation vectors are
+documented in [zip_0333.md](zip_0333.md).
+
 ZIP 248 digest fixtures and their pinned specification revision are
 documented in [zip_0248.md](zip_0248.md). The preserved Zakura reference and its
 explicit draft adaptation are documented in [zip_0248_zakura.md](zip_0248_zakura.md).
