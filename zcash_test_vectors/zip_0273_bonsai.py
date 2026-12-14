@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """ZIP 273 single-key spends with a ZIP 274 Bonsai signature.
 
-The Rust reference signed one synthetic v7 input. Recompute its ZIP 248
-digest and check each answer with the independent Python verifier. See
-zip_0273_bonsai.md for the transaction and how to reproduce the signature.
+The Rust reference signed one synthetic v7 input, and the keys of two ZIP 274
+test vectors signed an arbitrary digest. Recompute the input's ZIP 248 digest
+and check each answer with the independent Python verifier. See
+zip_0273_bonsai.md for the transaction and how to reproduce the signatures.
 """
 
 from hashlib import blake2b
@@ -13,8 +14,23 @@ from . import zip_0248, zip_0248_pq
 from .output import render_args, render_tv
 from .zip_0273_data.verify import message_with_context, verify
 
-REFERENCE = Path(__file__).resolve().parent / "zip_0273_data" / "regular.txt"
+DATA = Path(__file__).resolve().parent / "zip_0273_data"
 CONTEXT = b"ZcashT"
+# The ZIP 274 test vectors whose keys sign the arbitrary digest 00 01 … 1f.
+ZIP_0274_KEYS = ("fixture-key-message-130", "custody-high-position")
+ZIP_0274_DIGEST = bytes(range(32))
+
+
+def reference(name):
+    """The 40-byte public key and the signature that the Rust reference gave."""
+    answer = bytes.fromhex((DATA / f"{name}.txt").read_text())
+    return answer[:40], answer[40:]
+
+
+def single_key_body(public_key):
+    """Push the 40-byte key, then OP_CHECKPQSIG. Returns the body and its commitment."""
+    body = b"\x28" + public_key + b"\xba"
+    return body, blake2b(body, digest_size=32, person=b"ZcashIP273Script").digest()
 
 
 def spend_digest(commitment):
@@ -32,12 +48,24 @@ def spend_digest(commitment):
     return digests[0]
 
 
+def row(name, body, commitment, public_key, signature, digest, context, signature_valid, valid):
+    return {
+        "name": name,
+        "body": body,
+        "commitment": commitment,
+        "public_key": public_key,
+        "signature": signature,
+        "digest": digest,
+        "context": context,
+        "signing_message": message_with_context(digest, context),
+        "signature_valid": signature_valid,
+        "valid": valid,
+    }
+
+
 def corpus():
-    reference = bytes.fromhex(REFERENCE.read_text())
-    public_key, signature = reference[:40], reference[40:]
-    # Push the 40-byte key, then OP_CHECKPQSIG.
-    body = b"\x28" + public_key + b"\xba"
-    commitment = blake2b(body, digest_size=32, person=b"ZcashIP273Script").digest()
+    public_key, signature = reference("regular")
+    body, commitment = single_key_body(public_key)
     digest = spend_digest(commitment)
 
     def changed(data):
@@ -57,18 +85,16 @@ def corpus():
         valid = signature_valid and expected_commitment == commitment
         if signature_valid != (name in ("valid", "wrong_commitment")) or valid != (name == "valid"):
             raise ValueError(f"{name}: unexpected Bonsai or script commitment result")
-        result.append({
-            "name": name,
-            "body": body,
-            "commitment": expected_commitment,
-            "public_key": public_key,
-            "signature": sig,
-            "digest": message,
-            "context": context,
-            "signing_message": message_with_context(message, context),
-            "signature_valid": signature_valid,
-            "valid": valid,
-        })
+        result.append(row(name, body, expected_commitment, public_key, sig, message, context,
+                          signature_valid, valid))
+
+    for name in ZIP_0274_KEYS:
+        public_key, signature = reference(name)
+        body, commitment = single_key_body(public_key)
+        if not verify(public_key, ZIP_0274_DIGEST, signature, CONTEXT):
+            raise ValueError(f"{name}: the Bonsai signature does not verify")
+        result.append(row(name, body, commitment, public_key, signature, ZIP_0274_DIGEST, CONTEXT,
+                          True, True))
     return result
 
 

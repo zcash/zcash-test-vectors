@@ -18,7 +18,8 @@ of their generators.
 testing opaque bundle parsing.
 
 [ZIP 273 Bonsai spending vectors](zip_0273_bonsai.md) cover a signed
-single-key input and four controls for the signature and script commitment.
+single-key input, four controls for the signature and script commitment, and
+signatures by the keys of two ZIP 274 test vectors.
 
 The generated test vectors are checked into the repository:
 - `test-vectors/json/`: JSON format.

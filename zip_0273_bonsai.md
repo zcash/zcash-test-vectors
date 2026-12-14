@@ -38,31 +38,54 @@ use format 0, scheme 1. The input script is
 `4d 84 1e || signature || 2a || body`. The tests encode the signed
 transaction and recompute its digest with the independent Zakura wire oracle.
 
-## Reproducing the reference answer
+## ZIP 274 test keys
 
-`zcash_test_vectors/zip_0273_data/regular.txt` encodes the 40-byte public
-key followed by the 7,812-byte signature in hex. Both key inputs below
+The last two rows are ZIP 273 signing vectors for the keys of the Bonsai
+test vectors `fixture-key-message-130` (regular) and `custody-high-position`
+(custody, the high-volume mode). Each key signs the arbitrary digest
+`00 01 … 1f` under `ZcashT`. Its body is the key's single-key body, and an
+input script that spends it with the signature is
+`4d 84 1e || signature || 2a || body`, as above.
+
+## Reproducing the reference answers
+
+Each `.txt` file in `zcash_test_vectors/zip_0273_data` encodes a 40-byte
+public key followed by a 7,812-byte signature in hex. All key inputs below
 are public test values. Never use them for funds.
 
 The reference signer is [Bonsai 0.4.0-rc.3](https://github.com/valargroup/bonsai/tree/e0878f97e41119da7b04e2f9074dc2242fa29c50).
 The accompanying `verify.py` is an unmodified copy of that revision's
 [independent Python verifier](https://github.com/valargroup/bonsai/blob/e0878f97e41119da7b04e2f9074dc2242fa29c50/host/verify.py),
-distributed under the accompanying Apache-2.0 license. The tests pin both
+distributed under the accompanying Apache-2.0 license. The tests pin these
 files by SHA-256. Routine regeneration works offline without building Bonsai.
 
-To reproduce the reference with Rust, run from this repository's root.
+To reproduce the references with Rust, run from this repository's root.
 
 ```sh
 tmp=$(mktemp -d)
 git clone https://github.com/valargroup/bonsai.git "$tmp/bonsai"
 git -C "$tmp/bonsai" checkout --detach e0878f97e41119da7b04e2f9074dc2242fa29c50
 cat > "$tmp/bonsai/examples/zip_0273.rs" <<'RS'
+use std::env;
 use std::io::{self, Read};
 use zpq_blake2_160::{verify, KeyMode, SigningKey};
 
+fn bytes<const L: usize>(hex: &str) -> [u8; L] {
+    let bytes: Vec<u8> = (0..hex.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    bytes.try_into().unwrap()
+}
+
 fn main() {
-    // Public test inputs only.
-    let key = SigningKey::from_seed(KeyMode::Regular, &mut [1; 40], [3; 20]);
+    // Public test inputs only: the mode, the secret and the public seed.
+    let args: Vec<String> = env::args().skip(1).collect();
+    let mode = match args[0].as_str() {
+        "regular" => KeyMode::Regular,
+        "custody" => KeyMode::Custody,
+        _ => panic!("the mode is regular or custody"),
+    };
+    let key = SigningKey::from_seed(mode, &mut bytes(&args[1]), bytes(&args[2]));
     let pk = key.public_key();
     let mut digest = [0u8; 32];
     io::stdin().read_exact(&mut digest).unwrap();
@@ -76,10 +99,21 @@ fn main() {
     }
 }
 RS
-digest=470315c32e111d2d3dc46fbebfe025c9dc53f30437e855aad0f91367557477c6
-python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$digest" |
-    cargo run --locked --release --manifest-path "$tmp/bonsai/Cargo.toml" \
-        --example zip_0273 > "$tmp/regular.txt"
-cmp "$tmp/regular.txt" zcash_test_vectors/zip_0273_data/regular.txt
-cmp "$tmp/bonsai/host/verify.py" zcash_test_vectors/zip_0273_data/verify.py
+sign() {
+    python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$4" |
+        cargo run --locked --release --manifest-path "$tmp/bonsai/Cargo.toml" \
+            --example zip_0273 -- "$1" "$2" "$3"
+}
+digest=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+sign regular "$(printf '01%.0s' $(seq 40))" "$(printf '03%.0s' $(seq 20))" \
+    470315c32e111d2d3dc46fbebfe025c9dc53f30437e855aad0f91367557477c6 > "$tmp/regular.txt"
+sign regular c5d8ff92b1546b0e2dc0e7fa99bc53761528cfe2c6dbfc91b257680d2ec3e4f99abf5075162bcce1 \
+    c7dafd90b356690c2fc2e5f89bbe5174172acde0 "$digest" > "$tmp/fixture-key-message-130.txt"
+sign custody 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627 \
+    28292a2b2c2d2e2f303132333435363738393a3b "$digest" > "$tmp/custody-high-position.txt"
+data=zcash_test_vectors/zip_0273_data
+for name in regular fixture-key-message-130 custody-high-position; do
+    cmp "$tmp/$name.txt" "$data/$name.txt"
+done
+cmp "$tmp/bonsai/host/verify.py" "$data/verify.py"
 ```
