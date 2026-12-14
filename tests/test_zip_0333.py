@@ -1,6 +1,9 @@
 import hashlib
+import json
 import unittest
+from pathlib import Path
 
+from zcash_test_vectors import bonsai
 from zcash_test_vectors.zip_0333 import derive_cryptovalue
 
 
@@ -74,3 +77,53 @@ class DerivationTest(unittest.TestCase):
                     changed[position] = value
                     with self.assertRaises(ValueError):
                         derive_cryptovalue(*changed)
+
+    def test_checked_in_corpus(self):
+        root = Path(__file__).resolve().parents[1] / "test-vectors"
+        data = json.loads((root / "json" / "zip_0333.json").read_text())
+        self.assertEqual(data, json.loads((root / "zcash" / "zip_0333.json").read_text()))
+        columns = data[1][0].split(", ")
+        rows = [dict(zip(columns, row)) for row in data[2:]]
+        coin_types = {"mainnet": 133, "testnet": 1, "regtest": 1}
+        self.assertEqual(
+            {(coin_types[row["network"]], row["mode"]) for row in rows},
+            {(133, 0), (133, 1), (1, 0), (1, 1)},
+        )
+        self.assertGreater(len({row["account"] for row in rows}), 1)
+        self.assertGreater(len({row["index"] for row in rows}), 1)
+        outcomes = {}
+        for row in rows:
+            seed = bytes.fromhex(row["seed"])
+            network, account, index, mode = (
+                row["network"], row["account"], row["index"], row["mode"]
+            )
+            with self.subTest(network=network, account=account, index=index, mode=mode):
+                self.assertEqual((row["scope"], row["scheme"]), (0, 1))
+                c = independent_cryptovalue(seed, coin_types[network], account, index, mode)
+                self.assertEqual(row["k"], c[:40].hex())
+                self.assertEqual(row["s"], c[40:60].hex())
+                public_key = bytes.fromhex(row["public_key"])
+                self.assertEqual(len(public_key), 40)
+                self.assertEqual(public_key[:20], c[40:60])
+                body = b"\x28" + public_key + b"\xba"
+                self.assertEqual(row["body"], body.hex())
+                commitment = hashlib.blake2b(
+                    body, digest_size=32, person=b"ZcashIP273Script"
+                ).digest()
+                self.assertEqual(row["receiver"], (b"\x01" + commitment).hex())
+                outcomes[seed, network, account, index, mode] = row["receiver"]
+        self.assertEqual(
+            outcomes[SEED, "testnet", 0, 0, 0], outcomes[SEED, "regtest", 0, 0, 0]
+        )
+        self.assertEqual(len(set(outcomes.values())), len(rows) - 1)
+
+    def test_bonsai_reference_key(self):
+        # fixture-key-message-130 in the ZIP 274 reference's vectors/kat.json.
+        k = bytes.fromhex(
+            "c5d8ff92b1546b0e2dc0e7fa99bc53761528cfe2c6dbfc91b257680d2ec3e4f99abf5075162bcce1"
+        )
+        s = bytes.fromhex("c7dafd90b356690c2fc2e5f89bbe5174172acde0")
+        self.assertEqual(
+            bonsai.public_key(k, s, 0).hex(),
+            "c7dafd90b356690c2fc2e5f89bbe5174172acde07a43fca7707acc43382bdc05806b20424cc28f12",
+        )
