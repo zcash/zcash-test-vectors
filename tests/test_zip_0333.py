@@ -4,13 +4,13 @@ import unittest
 from zcash_test_vectors.zip_0333 import derive_cryptovalue
 
 
-CONTEXT = b"test-only context"
 SEED = bytes(range(32))
 
 
 def independent_cryptovalue(seed, network_coin_type, account, index, mode):
     """Direct ZIP 32 hash transcript, without RegisteredKey or CKDh."""
-    ikm = bytes([len(CONTEXT)]) + CONTEXT + bytes([len(seed)]) + seed
+    context = b"Zcash PQ transparent keys"
+    ikm = bytes([len(context)]) + context + bytes([len(seed)]) + seed
     master = hashlib.blake2b(ikm, person=b"ZIPRegistered_KD").digest()
 
     def ckd(secret, chaincode, child_index, lead, tag=b""):
@@ -40,33 +40,33 @@ class DerivationTest(unittest.TestCase):
         outputs = set()
         for account, index, mode in ((0, 0, 0), (1, 0, 0), (0, 2, 0), (0, 0, 1)):
             with self.subTest(account=account, index=index, mode=mode):
-                actual = derive_cryptovalue(
-                    CONTEXT, SEED, "testnet", account, 0, index, 1, mode
-                )
-                self.assertEqual(actual, independent_cryptovalue(SEED, 1, account, index, mode))
+                mainnet = derive_cryptovalue(SEED, "mainnet", account, 0, index, 1, mode)
+                testnet = derive_cryptovalue(SEED, "testnet", account, 0, index, 1, mode)
                 self.assertEqual(
-                    actual,
-                    derive_cryptovalue(CONTEXT, SEED, "regtest", account, 0, index, 1, mode),
+                    mainnet, independent_cryptovalue(SEED, 133, account, index, mode)
                 )
-                self.assertEqual(len(actual), 64)
-                outputs.add(actual)
-        self.assertEqual(len(outputs), 4)
-        self.assertNotEqual(
-            derive_cryptovalue(CONTEXT, SEED, "testnet", 0, 0, 0, 1, 0),
-            derive_cryptovalue(b"another test context", SEED, "testnet", 0, 0, 0, 1, 0),
-        )
+                self.assertEqual(
+                    testnet, independent_cryptovalue(SEED, 1, account, index, mode)
+                )
+                self.assertEqual(
+                    testnet,
+                    derive_cryptovalue(SEED, "regtest", account, 0, index, 1, mode),
+                )
+                self.assertEqual(len(mainnet), 64)
+                self.assertEqual(len(testnet), 64)
+                outputs.update((mainnet, testnet))
+        self.assertEqual(len(outputs), 8)
 
     def test_current_restrictions(self):
-        args = (CONTEXT, SEED, "testnet", 0, 0, 0, 1, 0)
+        args = (SEED, "testnet", 0, 0, 0, 1, 0)
         for position, bad_values in (
-            (0, (None, "context", bytes(253))),
-            (1, (b"", bytes(31), bytes(253), None)),
-            (2, ("mainnet", "unknown")),
-            (3, (-1, 2**31, True)),
-            (4, (1, -1, True)),
-            (5, (-1, 2**31, True)),
-            (6, (0, 2, True)),
-            (7, (-1, 2, True)),
+            (0, (b"", bytes(31), bytes(253), None)),
+            (1, ("unknown",)),
+            (2, (-1, 2**31, True)),
+            (3, (1, -1, True)),
+            (4, (-1, 2**31, True)),
+            (5, (0, 2, True)),
+            (6, (-1, 2, True)),
         ):
             for value in bad_values:
                 with self.subTest(position=position, value=value):
