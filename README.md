@@ -14,6 +14,8 @@ The independent Zakura PQ corpus and its complete signing messages are documente
 with their txid, auth digest and every signature digest, and `zip_0248_invalid`
 generates v7 transactions that must be rejected; both are described at the top
 of their generators.
+[`zip_0248_parser`](zip_0248.md#parser-fixtures) generates v7 transactions for
+testing opaque bundle parsing.
 
 The generated test vectors are checked into the repository:
 - `test-vectors/json/`: JSON format.

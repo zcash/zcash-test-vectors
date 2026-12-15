@@ -155,6 +155,12 @@ def tv_part_rust(name, value, config, indent=3, file=sys.stdout):
         tv_tuple_int_bytes_rust(name, value, pad, file=file)
     elif config['rust_type'] == '&\'static [(u32, &\'static str)]':
         tv_tuple_int_str_rust(name, value, pad, file=file)
+    elif config['rust_type'] in ("&'static [(u64, u64, i64)]", "&'static [(u64, u64, &'static [u8])]"):
+        print(f'{pad}{name}: &[', file=file)
+        for first, second, third in value:
+            item = f'&[{chunk(hexlify(third))}]' if isinstance(third, bytes) else third
+            print(f'{pad}    ({first}, {second}, {item}),', file=file)
+        print(f'{pad}],', file=file)
     elif config['rust_type'] == '&\'static str':
         tv_str_rust(name, value, pad, file=file)
     elif config['rust_type'].startswith('Option<[u8'):
