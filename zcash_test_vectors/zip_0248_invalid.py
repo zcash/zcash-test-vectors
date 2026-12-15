@@ -4,8 +4,8 @@ import sys; assert sys.version_info[0] >= 3, "Python 3 required."
 # ZIP 248 negative vectors: v7 transactions that must be rejected.
 #
 # Each vector starts from a well-formed transaction built by zip_0248_tx and
-# targets a rule of ZIP 248 (zcash/zips main, d9a4404). `stage` says which kind
-# of rule it is:
+# targets a rule of ZIP 248 (zcash/zips at 20c811e6a683d5e637c354e82f4de51a7e3cfb1d).
+# `stage` says which kind of rule it is:
 #
 # - `parse`: a rule on the common header or envelope. Every parser must reject
 #   these, whatever bundle types it implements.
@@ -30,7 +30,7 @@ from .zc_utils import write_compact_size
 from .zip_0248_tx import (
     COINBASE, FEE, IRONWOOD, ORCHARD, SAPLING, TRANSPARENT, ZIP233,
     CoinbaseBundle, OrchardProtocolBundle, TransparentBundle, TransparentInput,
-    TransparentOutput, bundle_id, coinbase_tx, shielded_tx, transparent_tx,
+    TransparentOutput, coinbase_tx, encode_envelope, shielded_tx, transparent_tx,
 )
 
 
@@ -38,35 +38,29 @@ from .zip_0248_tx import (
 
 class Raw(object):
     """A v7 transaction as editable parts: header (16 bytes) and three maps of
-    (bundle_type, bundle_variant, data) entries."""
+    (bundle_type, bundle_variant, value or payload) entries."""
 
     def __init__(self, tx):
         self.header = bytes(tx)[:16]
-        self.deltas = [[t, 0, struct.pack('<q', v)] for (t, v) in tx.valuePoolDeltas.items()]
+        self.deltas = [[t, 0, v] for (t, v) in tx.valuePoolDeltas.items()]
         self.effects = [[t, 0, payload] for (t, payload, _) in tx.effect_bundles()]
         self.auths = [[t, 0, payload] for (t, payload, _) in tx.auth_bundles()]
 
     def __bytes__(self):
-        ret = self.header
-        ret += write_compact_size(len(self.deltas))
-        ret += b''.join(bundle_id(t, var) + d for (t, var, d) in self.deltas)
-        for m in (self.effects, self.auths):
-            ret += write_compact_size(len(m))
-            ret += b''.join(bundle_id(t, var) + write_compact_size(len(d)) + d for (t, var, d) in m)
-        return ret
+        return encode_envelope(self.header, self.deltas, self.effects, self.auths)
 
     def entry(self, m, bundle_type):
         return next(e for e in m if e[0] == bundle_type)
 
     def delta(self, bundle_type):
-        return struct.unpack('<q', self.entry(self.deltas, bundle_type)[2])[0]
+        return self.entry(self.deltas, bundle_type)[2]
 
     def set_delta(self, bundle_type, value):
         for e in self.deltas:
             if e[0] == bundle_type:
-                e[2] = struct.pack('<q', value)
+                e[2] = value
                 return
-        self.deltas.append([bundle_type, 0, struct.pack('<q', value)])
+        self.deltas.append([bundle_type, 0, value])
         self.deltas.sort(key=lambda e: e[0])
 
     def drop(self, m, bundle_type):
@@ -141,11 +135,11 @@ def vectors(rand):
          'Parsing Rules: entries in strictly increasing bundleType order', r)
 
     r = Raw(T()); fee = r.delta(FEE); r.set_delta(FEE, fee // 2)
-    r.deltas.append([FEE, 0, struct.pack('<q', fee - fee // 2)])
+    r.deltas.append([FEE, 0, fee - fee // 2])
     case('value_pool_deltas_duplicate_type', 'parse',
          'Parsing Rules: at most one entry per bundleType (two fee entries that still sum to the fee)', r)
 
-    r = Raw(T()); r.deltas.append([ZIP233, 0, struct.pack('<q', 0)])
+    r = Raw(T()); r.deltas.append([ZIP233, 0, 0])
     case('value_pool_delta_zero', 'parse',
          'Parsing Rules: every ValuePoolDelta value is nonzero', r)
 
@@ -171,7 +165,7 @@ def vectors(rand):
 
     r = Raw(T()); r.entry(r.effects, TRANSPARENT)[2] += b'\x00'
     case('effect_payload_trailing_byte', 'bundle_parse',
-         'Bundle Definitions: decoding consumes exactly nBundleDataLen bytes', r,
+         'Bundle-aware parsing rules: decoding consumes exactly nBundleDataLen bytes', r,
          required_bundle_types=(TRANSPARENT,))
 
     # The last auth entry claims one byte more than remains.
@@ -190,12 +184,12 @@ def vectors(rand):
 
     r = Raw(T_OUT()); r.add(r.auths, TRANSPARENT, b'')
     case('transparent_auth_without_inputs', 'bundle_parse',
-         'Transparent Bundle: no mAuthBundles entry when tx_in_count = 0', r,
+         'Transparent Bundle: no mAuthBundles entry when tx_in_count + pq_in_count = 0', r,
          required_bundle_types=(TRANSPARENT,))
 
     r = Raw(T_OUT()); r.entry(r.effects, TRANSPARENT)[2] += struct.pack('<I', 0)
     case('transparent_lock_time_without_inputs', 'bundle_parse',
-         'Transparent Effecting Data: lock_time is present only if tx_in_count > 0', r,
+         'Transparent Effecting Data: lock_time is present only if tx_in_count + pq_in_count > 0', r,
          required_bundle_types=(TRANSPARENT,))
 
     tx = T(); r = Raw(tx); r.entry(r.auths, TRANSPARENT)[2] = tx.transparent.inputs[0].auth()
@@ -205,11 +199,11 @@ def vectors(rand):
 
     r = Raw(T()); r.drop(r.auths, TRANSPARENT)
     case('transparent_inputs_without_auth', 'consensus',
-         'Bundle-local rules: tx_in_count > 0 requires an mAuthBundles entry', r)
+         'Bundle-local rules: tx_in_count + pq_in_count > 0 requires an mAuthBundles entry', r)
 
     tx = T(); tx.transparent.inputs[0].sighashInfo = b'\x01'; r = Raw(tx)
     case('transparent_undefined_sighash_variant', 'consensus',
-         'Sighash Variants: only variant 0 is defined for the transparent bundle', r)
+         'Bundle-local rules: sighashInfo specifies a defined sighashVariant', r)
 
     # Sapling
 
@@ -333,7 +327,7 @@ def vectors(rand):
     r.entry(r.effects, TRANSPARENT)[2] = tb.effecting()
     r.add(r.auths, TRANSPARENT, tb.auth())
     case('coinbase_spends_transparent_input', 'consensus',
-         'Bundle-local rules: a coinbase transaction has tx_in_count = 0', r)
+         'Bundle-local rules: a coinbase transaction has tx_in_count = pq_in_count = 0', r)
 
     # A coinbase with a Sapling spend; the transparent output takes the value released.
     tx = CB(0); r = Raw(tx); s = Raw(S())
