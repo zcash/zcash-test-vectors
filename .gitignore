@@ -1,5 +1,6 @@
 env/
 .venv/
+/zip_0333_reference/target/
 __pycache__/
 
 .*.swp
