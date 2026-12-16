@@ -126,6 +126,12 @@ def tv_option_bytes_rust(name, value, pad, kind="", file=sys.stdout):
     else:
         print('%s%s: None,' % (pad, name), file=file)
 
+def tv_option_str_rust(name, value, pad, file=sys.stdout):
+    if value:
+        print('''%s%s: Some("%s"),''' % (pad, name, value.thing), file=file)
+    else:
+        print('%s%s: None,' % (pad, name), file=file)
+
 def tv_int_rust(name, value, pad, file=sys.stdout):
     print('%s%s: %d,' % (pad, name, value), file=file)
 
@@ -163,6 +169,8 @@ def tv_part_rust(name, value, config, indent=3, file=sys.stdout):
         print(f'{pad}],', file=file)
     elif config['rust_type'] == '&\'static str':
         tv_str_rust(name, value, pad, file=file)
+    elif config['rust_type'] == 'Option<&\'static str>':
+        tv_option_str_rust(name, value, pad, file=file)
     elif config['rust_type'].startswith('Option<[u8'):
         tv_option_bytes_rust(name, value, pad, file=file)
     elif type(value) == bytes:
