@@ -86,10 +86,10 @@ checks, not signature verification or network compatibility evidence.
 
 Run `./regenerate.sh all zip_0248_pq_invalid` to rebuild the companion
 corpus. These examples use the transparent encoding from
-[ZIP 248](https://github.com/zcash/zips/blob/1d64fae00ba646e8cb69473c5afa1c4711f2c6c9/zips/zip-0248.rst)
+[ZIP 248](https://github.com/zcash/zips/blob/f495053860b72a96f16c29a9f7f3ea36d85cd9ca/zips/zip-0248.rst)
 and the script rules from
-[ZIP 273](https://github.com/zcash/zips/blob/1d64fae00ba646e8cb69473c5afa1c4711f2c6c9/zips/zip-0273.md).
-Assume NU8 and PQ activation, an unspent non-coinbase output at the
+[ZIP 273](https://github.com/zcash/zips/blob/f495053860b72a96f16c29a9f7f3ea36d85cd9ca/zips/zip-0273.md).
+Assume NU8 activation, an unspent non-coinbase output at the
 transaction's sole outpoint, and no relay policy checks. `tx` is the full
 wire transaction. `spent_output` supplies its input's 42-byte PQ coin
 (value, format, scheme, commitment) in wire order in all three formats.
@@ -117,10 +117,11 @@ consume the budget. Both input scripts fit within 174,080 bytes.
 
 The public fixture `zcash_test_vectors/zip_0248_pq_budget.txt` is the hex
 encoding of a 40-byte public key followed by a 7,812-byte signature. To
-reproduce it with `zpq-blake2-160` 0.4.0-rc.2, call
-`SigningKey::from_seed(KeyMode::Regular, [1; 40], [3; 20])` on these public
-test inputs. Use `key.public_key()` and `key.sign(&digest, b"ZcashT")` with
-the raw 32 bytes of
+reproduce it with
+[`zpq-blake2-160` 0.4.0](https://github.com/valargroup/bonsai/tree/59e93709de8ea62b3c11ec6251fa40c044c924e6),
+call `SigningKey::from_seed(KeyMode::Regular, &mut [1; 40], [3; 20])` on
+these public test inputs. Use `key.public_key()` and
+`key.sign(&digest, b"ZcashT").unwrap()` with the raw 32 bytes of
 `93dadfbc83ac4994165beb50e8d70e540f334a75b532f1a6c1f123fd363a69c3`.
 The Python tests recompute that digest from each wire transaction and its
 coin with the pinned Zakura oracle. Check the script decisions with a
