@@ -6,7 +6,7 @@ from pathlib import Path
 import struct
 import unittest
 
-from zcash_test_vectors import zip_0248_pq, zip_0273_bonsai
+from zcash_test_vectors import bonsai, zip_0248_pq, zip_0273_bonsai
 from zcash_test_vectors.zip_0248_zakura import encode
 from zcash_test_vectors.zip_0273_data.verify import verify
 
@@ -49,9 +49,12 @@ class BonsaiSpendTests(unittest.TestCase):
         )
         script = b"\x4d\x84\x1e" + valid["signature"] + b"\x2a" + body
         self.assertEqual(len(script), 7858)
+        self.assertEqual(valid["input_script"], script)
         auth = b"\x01\x00" + oracle.cs(len(script)) + script
         tx = encode(oracle, header, [(0, 0, 250_000), (5, 0, -250_000)],
                     [(0, 0, effects)], [(0, 0, auth)])
+        self.assertEqual(len(tx), 8000)
+        self.assertEqual(valid["tx"], tx)
         spent = [(1_000_000, 0, 1, commitment)]
         self.assertEqual(oracle.pq_signature_digests(tx, [], [], spent), [valid["digest"]])
 
@@ -79,12 +82,14 @@ class BonsaiSpendTests(unittest.TestCase):
         for row in self.vectors[1:5]:
             with self.subTest(name=row["name"]):
                 changed = changes[row["name"]]
-                for field in ("body", "public_key", "commitment", "signature", "digest", "context"):
+                for field in ("mode", "k", "s", "body", "public_key", "commitment", "signature",
+                              "digest", "context"):
                     expected = valid[field]
                     if field == changed:
                         expected = expected[:-1] + bytes([expected[-1] ^ 1])
                     self.assertEqual(row[field], expected)
                 self.assertEqual(row["signing_message"], b"\x00\x06" + row["context"] + row["digest"])
+                self.assertEqual(row["tx"], b"")
                 self.assertEqual(row["signature_valid"], changed == "commitment")
                 self.assertFalse(row["valid"])
 
@@ -105,9 +110,26 @@ class BonsaiSpendTests(unittest.TestCase):
                     blake2b(row["body"], digest_size=32, person=b"ZcashIP273Script").digest(),
                 )
                 self.assertEqual(row["digest"], bytes(range(32)))
+                self.assertEqual(row["tx"], b"")
                 self.assertEqual(row["context"], b"ZcashT")
                 self.assertTrue(row["signature_valid"] and row["valid"])
                 self.assertTrue(verify(row["public_key"], row["digest"], row["signature"], b"ZcashT"))
+
+    def test_input_scripts(self):
+        # OP_PUSHDATA2 with a little-endian length pushes the signature, then a direct push the body.
+        for row in self.vectors:
+            with self.subTest(name=row["name"]):
+                self.assertEqual(
+                    row["input_script"], b"\x4d\x84\x1e" + row["signature"] + b"\x2a" + row["body"],
+                )
+
+    def test_key_generation_inputs(self):
+        # Regenerate each public key from its row's mode, K and S. The custody key takes seconds.
+        keys = {(row["mode"], row["k"], row["s"]): row["public_key"] for row in self.vectors}
+        self.assertEqual(len(keys), 3)
+        for (mode, k, s), public_key in keys.items():
+            with self.subTest(public_key=public_key.hex()[:16]):
+                self.assertEqual(bonsai.public_key(k, s, mode), public_key)
 
     def test_frozen_json(self):
         for target in ("json", "zcash"):

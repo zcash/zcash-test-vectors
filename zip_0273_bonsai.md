@@ -20,6 +20,13 @@ Bonsai verifier. The verifier internally forms `signing_message` (M′) as
 The Bitcoin-flavoured JSON reverses only `commitment` and `digest`. Restore
 both to wire byte order before checking the answers.
 
+`mode`, `k` and `s` are the ZIP 274 key generation inputs, with mode 0 for
+regular keys and 1 for custody keys. Signing is deterministic, so a signer
+given them reproduces `signature` exactly. `input_script` is
+`4d 84 1e || signature || 2a || body`: `OP_PUSHDATA2` with the signature's
+two-byte little-endian length, then a direct push of the body. `tx` is the
+signed transaction of the `valid` row and is empty in the other rows.
+
 `signature_valid` is the expected Bonsai result for the supplied arguments.
 `valid` requires both that result and a matching body commitment.
 The positive case uses the ZIP 273 context `ZcashT`. Each control flips the
@@ -34,24 +41,24 @@ zero lock time and zero expiry height. Its only input spends output index
 zero of the synthetic txid `00 01 … 1f` in wire order, with sequence
 `0xffffffff` and sighash variant 0. It spends 1,000,000 zatoshis, returns
 750,000 to the same commitment and pays a 250,000 zatoshi fee. Both coins
-use format 0, scheme 1. The input script is
-`4d 84 1e || signature || 2a || body`. The tests encode the signed
-transaction and recompute its digest with the independent Zakura wire oracle.
+use format 0, scheme 1. The signed transaction is 8,000 bytes, 7,858 of
+them the input script. The tests rebuild it with the independent Zakura wire
+oracle and recompute its digest.
 
 ## ZIP 274 test keys
 
 The last two rows are ZIP 273 signing vectors for the keys of the Bonsai
-test vectors `fixture-key-message-130` (regular) and `custody-high-position`
-(custody, the high-volume mode). Each key signs the arbitrary digest
-`00 01 … 1f` under `ZcashT`. Its body is the key's single-key body, and an
-input script that spends it with the signature is
-`4d 84 1e || signature || 2a || body`, as above.
+test vectors `fixture-key-message-130` (regular, the key of ZIP 273's worked
+example) and `custody-high-position` (custody, the high-volume mode). Each key
+signs the arbitrary digest `00 01 … 1f` under `ZcashT`. Its body is the key's
+single-key body, and `input_script` spends it with the signature.
 
 ## Reproducing the reference answers
 
 Each `.txt` file in `zcash_test_vectors/zip_0273_data` encodes a 40-byte
-public key followed by a 7,812-byte signature in hex. All key inputs below
-are public test values. Never use them for funds.
+public key followed by a 7,812-byte signature in hex. The key inputs below
+are the rows' `mode`, `k` and `s`. They are public test values. Never use
+them for funds.
 
 The reference signer is [Bonsai 0.4.0](https://github.com/valargroup/bonsai/tree/59e93709de8ea62b3c11ec6251fa40c044c924e6),
 the `zpq-blake2-160` release.
