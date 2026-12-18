@@ -81,3 +81,54 @@ Do not pass the framed `pq_signing_messages` value as `M`.
 
 The input scripts are fixed bytes, not valid spends. These are digest and encoding
 checks, not signature verification or network compatibility evidence.
+
+## PQ rejection stages and controls
+
+Run `./regenerate.sh all zip_0248_pq_invalid` to rebuild the companion
+corpus. These examples use the transparent encoding from
+[ZIP 248](https://github.com/zcash/zips/blob/f495053860b72a96f16c29a9f7f3ea36d85cd9ca/zips/zip-0248.rst)
+and the script rules from
+[ZIP 273](https://github.com/zcash/zips/blob/f495053860b72a96f16c29a9f7f3ea36d85cd9ca/zips/zip-0273.md).
+Assume NU8 activation, an unspent non-coinbase output at the
+transaction's sole outpoint, and no relay policy checks. `tx` is the full
+wire transaction. `spent_output` supplies its input's 42-byte PQ coin
+(value, format, scheme, commitment) in wire order in all three formats.
+
+The `stage` column describes the applicable rule. A combined decoder and
+validator may reject earlier. `rule` is a stable identifier, empty on success.
+
+- `bundle_parse` requires rejection by a parser decoding the indicated
+  transparent bundle. An empty sighash field and variant 0 with extra data
+  are both malformed.
+- `consensus` requires rejection by a full validator. A forward-compatible
+  parser may retain the unknown nonzero sighash variant. `unknown_variant`
+  breaks two ZIP 248 rules: each PQ input's `sighashInfo` must specify
+  variant 0, and every `sighashVariant` must be defined. Its `rule` names
+  the first, which still applies if an upgrade defines variant 1.
+- `script` requires rejection when checking the spent coin and input script.
+- `valid` is a positive control under the same assumptions.
+
+The above-maximum case adds one zatoshi to the output of a maximum-funded
+spend, so it also fails ZIP 273 rule 4: the encoded transparent delta stays
+0 while the combined delta becomes -1. One coin can't fund an output above
+`MAX_MONEY` without this, and the ZIPs don't order the two checks. Require
+rejection, but don't require `value_range` to be the first reason.
+
+The size controls push and drop short literals, then leave true. Each
+coin commits to its own body, including the 10,001-byte body. The budget
+controls use the same key, body, signature digest and 20 required checks.
+The last check consumes an empty argument in the valid example and one
+more copy of the valid signature in the other. Only nonempty signatures
+consume the budget. Both input scripts fit within 174,080 bytes.
+
+The public fixture `zcash_test_vectors/zip_0248_pq_budget.txt` is the hex
+encoding of a 40-byte public key followed by a 7,812-byte signature. To
+reproduce it with
+[`zpq-blake2-160` 0.4.0](https://github.com/valargroup/bonsai/tree/59e93709de8ea62b3c11ec6251fa40c044c924e6),
+call `SigningKey::from_seed(KeyMode::Regular, &mut [1; 40], [3; 20])` on
+these public test inputs. Use `key.public_key()` and
+`key.sign(&digest, b"ZcashT").unwrap()` with the raw 32 bytes of
+`93dadfbc83ac4994165beb50e8d70e540f334a75b532f1a6c1f123fd363a69c3`.
+The Python tests recompute that digest from each wire transaction and its
+coin with the pinned Zakura oracle. Check the script decisions with a
+ZIP 273 interpreter.
