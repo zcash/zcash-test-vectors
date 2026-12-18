@@ -17,6 +17,10 @@ of their generators.
 [`zip_0248_parser`](zip_0248.md#parser-fixtures) generates v7 transactions for
 testing opaque bundle parsing.
 
+[ZIP 273 Bonsai spending vectors](zip_0273_bonsai.md) cover a signed
+single-key input, four controls for the signature and script commitment, and
+signatures by the keys of two ZIP 274 test vectors.
+
 The generated test vectors are checked into the repository:
 - `test-vectors/json/`: JSON format.
 - `test-vectors/rust/`: Rust format, suitable for copying into a Rust library or
