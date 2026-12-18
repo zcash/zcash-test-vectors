@@ -83,7 +83,7 @@ pub(crate) const TEST_VECTORS: &[TestVector] = &[
     TestVector {
         name: "unknown_variant",
         stage: "consensus",
-        rule: "undefined_variant",
+        rule: "nonzero_variant",
         required_bundle_types: &[],
         tx: &[
             0x07, 0x00, 0x00, 0x80, 0x20, 0xa3, 0x87, 0x87, 0x92, 0x30, 0xe1, 0x42, 0x00, 0x00,

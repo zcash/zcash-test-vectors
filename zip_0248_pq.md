@@ -101,12 +101,18 @@ validator may reject earlier. `rule` is a stable identifier, empty on success.
   transparent bundle. An empty sighash field and variant 0 with extra data
   are both malformed.
 - `consensus` requires rejection by a full validator. A forward-compatible
-  parser may retain the unknown nonzero sighash variant. Check output
-  parameters and values before balancing. The above-maximum case changes
-  only the value of a maximum-funded output, so it would also overspend
-  the input if the range check were skipped.
+  parser may retain the unknown nonzero sighash variant. `unknown_variant`
+  breaks two ZIP 248 rules: each PQ input's `sighashInfo` must specify
+  variant 0, and every `sighashVariant` must be defined. Its `rule` names
+  the first, which still applies if an upgrade defines variant 1.
 - `script` requires rejection when checking the spent coin and input script.
 - `valid` is a positive control under the same assumptions.
+
+The above-maximum case adds one zatoshi to the output of a maximum-funded
+spend, so it also fails ZIP 273 rule 4: the encoded transparent delta stays
+0 while the combined delta becomes -1. One coin can't fund an output above
+`MAX_MONEY` without this, and the ZIPs don't order the two checks. Require
+rejection, but don't require `value_range` to be the first reason.
 
 The size controls push and drop short literals, then leave true. Each
 coin commits to its own body, including the 10,001-byte body. The budget

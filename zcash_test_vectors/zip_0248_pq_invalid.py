@@ -74,7 +74,7 @@ def vectors():
     case("valid", "valid", "", simple)
     case("empty_sighash_info", "bundle_parse", "missing_variant", spend(info=b""))
     case("associated_data", "bundle_parse", "variant_0_data", spend(info=b"\x00\x01"))
-    case("unknown_variant", "consensus", "undefined_variant", spend(info=b"\x01"))
+    case("unknown_variant", "consensus", "nonzero_variant", spend(info=b"\x01"))
 
     output = bytes(simple.transparent.pq_outputs[0])
     for name, pair in [("unknown_format", b"\x01\x01"), ("unknown_scheme", b"\x00\x02")]:
@@ -83,6 +83,7 @@ def vectors():
     case("negative_value", "consensus", "value_range", spend(value=-1))
     maximum = spend(amount=MAX_MONEY, value=MAX_MONEY)
     case("max_value", "valid", "", maximum)
+    # This also breaks ZIP 273 rule 4: the encoded delta stays 0, the combined one is -1.
     case("above_max_value", "consensus", "value_range", maximum,
          struct.pack("<q", MAX_MONEY + 1) + output[8:])
 
