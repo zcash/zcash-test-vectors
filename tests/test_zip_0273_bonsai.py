@@ -20,7 +20,7 @@ class BonsaiSpendTests(unittest.TestCase):
         cls.vectors = zip_0273_bonsai.corpus()
 
     def test_reference_files(self):
-        # Unmodified Bonsai host/verify.py at e0878f9 and the Rust signer's answers.
+        # Unmodified Bonsai host/verify.py at 59e9370 (0.4.0) and the Rust signer's answers.
         pinned = {
             "verify.py": "8421fa8a68ae7353267be6f1aae52f17601d63688e294fff8f613d74a0ca62dd",
             "regular.txt": "99ca7aba194c66735e2d66b7c6b148ec41bf63ecbe141bc9202cbdd8db108bd1",
@@ -89,7 +89,7 @@ class BonsaiSpendTests(unittest.TestCase):
                 self.assertFalse(row["valid"])
 
     def test_zip_0274_keys(self):
-        # The public keys of these test vectors in Bonsai's vectors/kat.json at e0878f9.
+        # The public keys of these test vectors in Bonsai's vectors/kat.json at 59e9370 (0.4.0).
         public_keys = {
             "fixture-key-message-130": "c7dafd90b356690c2fc2e5f89bbe5174172acde07a43fca7707acc43382bdc05806b20424cc28f12",
             "custody-high-position": "28292a2b2c2d2e2f303132333435363738393a3bccd22e29a24b9a24307ae21f228240f0b4b6da1d",

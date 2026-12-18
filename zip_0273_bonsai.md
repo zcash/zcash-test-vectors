@@ -1,8 +1,8 @@
 # ZIP 273 single-key Bonsai spend
 
-`zip_0273_bonsai` covers a signed synthetic [ZIP 248](https://github.com/zcash/zips/blob/1d64fae00ba646e8cb69473c5afa1c4711f2c6c9/zips/zip-0248.rst)
-input following [ZIP 273](https://github.com/zcash/zips/blob/1d64fae00ba646e8cb69473c5afa1c4711f2c6c9/zips/zip-0273.md)
-and [ZIP 274](https://github.com/zcash/zips/blob/1d64fae00ba646e8cb69473c5afa1c4711f2c6c9/zips/zip-0274.md).
+`zip_0273_bonsai` covers a signed synthetic [ZIP 248](https://github.com/zcash/zips/blob/f495053860b72a96f16c29a9f7f3ea36d85cd9ca/zips/zip-0248.rst)
+input following [ZIP 273](https://github.com/zcash/zips/blob/f495053860b72a96f16c29a9f7f3ea36d85cd9ca/zips/zip-0273.md)
+and [ZIP 274](https://github.com/zcash/zips/blob/f495053860b72a96f16c29a9f7f3ea36d85cd9ca/zips/zip-0274.md).
 The [ZIP 248 PQ corpus](zip_0248_pq.md) supplies the shared signature digest helpers.
 
 ```sh
@@ -53,9 +53,10 @@ Each `.txt` file in `zcash_test_vectors/zip_0273_data` encodes a 40-byte
 public key followed by a 7,812-byte signature in hex. All key inputs below
 are public test values. Never use them for funds.
 
-The reference signer is [Bonsai 0.4.0-rc.3](https://github.com/valargroup/bonsai/tree/e0878f97e41119da7b04e2f9074dc2242fa29c50).
+The reference signer is [Bonsai 0.4.0](https://github.com/valargroup/bonsai/tree/59e93709de8ea62b3c11ec6251fa40c044c924e6),
+the `zpq-blake2-160` release.
 The accompanying `verify.py` is an unmodified copy of that revision's
-[independent Python verifier](https://github.com/valargroup/bonsai/blob/e0878f97e41119da7b04e2f9074dc2242fa29c50/host/verify.py),
+[independent Python verifier](https://github.com/valargroup/bonsai/blob/59e93709de8ea62b3c11ec6251fa40c044c924e6/host/verify.py),
 distributed under the accompanying Apache-2.0 license. The tests pin these
 files by SHA-256. Routine regeneration works offline without building Bonsai.
 
@@ -64,7 +65,7 @@ To reproduce the references with Rust, run from this repository's root.
 ```sh
 tmp=$(mktemp -d)
 git clone https://github.com/valargroup/bonsai.git "$tmp/bonsai"
-git -C "$tmp/bonsai" checkout --detach e0878f97e41119da7b04e2f9074dc2242fa29c50
+git -C "$tmp/bonsai" checkout --detach 59e93709de8ea62b3c11ec6251fa40c044c924e6
 cat > "$tmp/bonsai/examples/zip_0273.rs" <<'RS'
 use std::env;
 use std::io::{self, Read};
