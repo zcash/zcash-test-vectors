@@ -58,9 +58,10 @@ assert i2beosp(32, 1234567890) == bebs2osp(i2bebsp(32, 1234567890))
 assert leos2ip(bytes(range(256))) == lebs2ip(leos2bsp(bytes(range(256))))
 
 assert bebs2ip(i2bebsp(5, 7)) == 7
-try:
-    i2bebsp(3, 12)
-except AssertionError:
-    pass
-else:
-    raise AssertionError("invalid input not caught by i2bebsp")
+if __debug__:
+    try:
+        i2bebsp(3, 12)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("invalid input not caught by i2bebsp")

@@ -69,6 +69,17 @@ def bundle_data(bundle_type, payload, bundle_variant=0):
     return bundle_id(bundle_type, bundle_variant) + write_compact_size(len(payload)) + payload
 
 
+def encode_envelope(header, deltas, effects, auths):
+    """Encode the v7 maps in the supplied order without validating entries."""
+    ret = header + write_compact_size(len(deltas))
+    ret += b''.join(bundle_id(t, variant) + struct.pack('<q', value)
+                    for t, variant, value in deltas)
+    for entries in (effects, auths):
+        ret += write_compact_size(len(entries))
+        ret += b''.join(bundle_data(t, payload, variant) for t, variant, payload in entries)
+    return ret
+
+
 # Transparent bundle
 
 class TransparentInput(object):
@@ -408,20 +419,15 @@ class TransactionV7(object):
         return ret
 
     def __bytes__(self):
-        ret = self.header()
-        ret += struct.pack('<I', self.nVersionGroupId)
-        ret += struct.pack('<I', self.nConsensusBranchId)
-        ret += struct.pack('<I', self.nExpiryHeight)
-        ret += write_compact_size(len(self.valuePoolDeltas))
-        for (bundle_type, value) in self.valuePoolDeltas.items():
-            ret += bundle_id(bundle_type) + struct.pack('<q', value)
-        effects = self.effect_bundles()
-        ret += write_compact_size(len(effects))
-        ret += b''.join(bundle_data(t, payload) for (t, payload, _) in effects)
-        auths = self.auth_bundles()
-        ret += write_compact_size(len(auths))
-        ret += b''.join(bundle_data(t, payload) for (t, payload, _) in auths)
-        return ret
+        header = self.header() + struct.pack(
+            '<III', self.nVersionGroupId, self.nConsensusBranchId, self.nExpiryHeight,
+        )
+        return encode_envelope(
+            header,
+            [(t, 0, value) for t, value in self.valuePoolDeltas.items()],
+            [(t, 0, payload) for t, payload, _ in self.effect_bundles()],
+            [(t, 0, payload) for t, payload, _ in self.auth_bundles()],
+        )
 
     # T.1
     def header_digest(self):

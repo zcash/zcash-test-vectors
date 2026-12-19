@@ -52,9 +52,11 @@ case "$2" in
         zip_0248_pq
         zip_0248_tx
         zip_0248_invalid
+        zip_0248_parser
         zip_0316
         zip_0320
-        zip_0320_invalid)
+        zip_0320_invalid
+        zip_0333)
     ;;
   *)
     tv_scripts=($2)

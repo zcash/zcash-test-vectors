@@ -1,4 +1,4 @@
-"""Check rejection-stage metadata without interpreting opaque bundle payloads."""
+"""Check v7 envelope parsing and rejection-stage metadata."""
 
 from collections import Counter
 import json
