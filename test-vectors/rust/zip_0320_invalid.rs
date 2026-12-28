@@ -108,7 +108,7 @@ pub(crate) const TEST_VECTORS: &[TestVector] = &[
         network: "mainnet",
         direction: "decode",
         encoded: "texregtest1s2rt77ggv6q989lr49rkgzmh5slsksa990zqpk",
-        reason: "unknown HRP (texregtest; ZIPs do not specify Regtest)",
+        reason: "Regtest TEX address given to a Mainnet Consumer",
     },
     TestVector {
         network: "mainnet",

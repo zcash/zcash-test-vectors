@@ -55,7 +55,7 @@ def main():
         ("mainnet", tex("textestnet", PKH), "unknown HRP"),
         ("mainnet", tex("textest", PKH), "Testnet TEX address given to a Mainnet Consumer"),
         ("testnet", EXAMPLE_TEX, "Mainnet TEX address given to a Testnet Consumer"),
-        ("mainnet", tex("texregtest", PKH), "unknown HRP (texregtest; ZIPs do not specify Regtest)"),
+        ("mainnet", tex("texregtest", PKH), "Regtest TEX address given to a Mainnet Consumer"),
     ]
     test_vectors = []
     for (network, addr, reason) in decode_cases:

@@ -17,7 +17,7 @@
     ["mainnet", "decode", "textestnet1s2rt77ggv6q989lr49rkgzmh5slsksa9gjvfrq", "unknown HRP"],
     ["mainnet", "decode", "textest1s2rt77ggv6q989lr49rkgzmh5slsksa90ej7wz", "Testnet TEX address given to a Mainnet Consumer"],
     ["testnet", "decode", "tex1s2rt77ggv6q989lr49rkgzmh5slsksa9khdgte", "Mainnet TEX address given to a Testnet Consumer"],
-    ["mainnet", "decode", "texregtest1s2rt77ggv6q989lr49rkgzmh5slsksa990zqpk", "unknown HRP (texregtest; ZIPs do not specify Regtest)"],
+    ["mainnet", "decode", "texregtest1s2rt77ggv6q989lr49rkgzmh5slsksa990zqpk", "Regtest TEX address given to a Mainnet Consumer"],
     ["mainnet", "from_transparent", "t3WTnCGUB3Gxaq7v17mnWzPz5J3Gi8q95vs", "P2SH address: ZIP 320 defines TEX addresses for P2PKH only"],
     ["testnet", "from_transparent", "t2JSyEwaJujZxNpVk3WnZY2AiQXVt1MoMjB", "Testnet P2SH address: no TEX form either"],
     ["mainnet", "from_transparent", "tmMcWbZU8t39htCR1fQRfRSHtkW4p3Ax5Se", "Testnet P2PKH address given to a Mainnet Consumer"],
