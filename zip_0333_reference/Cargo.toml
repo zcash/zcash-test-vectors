@@ -1,0 +1,10 @@
+[package]
+name = "zip-0333-reference"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Derives the ZIP 333 public keys with the Bonsai reference implementation"
+
+[dependencies]
+# The revision that ZIP 274 cites.
+zpq-blake2-160 = { git = "https://github.com/valargroup/bonsai.git", rev = "a501c23f777b02e37f31af8c46231b5f0ce5f46f" }
