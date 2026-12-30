@@ -46,6 +46,7 @@ case "$2" in
         zip_0048_bonsai_keys
         zip_0048_key_batch
         zip_0048_policy
+        zip_0048_invalid
         zip_0143
         zip_0233
         zip_0243
