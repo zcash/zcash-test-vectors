@@ -68,6 +68,9 @@ def tv_json(source_path, parts, vectors, bitcoin_flavoured, file=sys.stdout):
 #
 
 def tv_bytes_rust(name, value, pad, kind="", file=sys.stdout):
+    if not value:  # rustfmt fails on a line that has only spaces.
+        print(f'{pad}{name}: {kind}[],', file=file)
+        return
     print('''%s%s: %s[
     %s%s
 %s],''' % (
