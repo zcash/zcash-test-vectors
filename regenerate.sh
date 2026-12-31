@@ -37,6 +37,7 @@ case "$2" in
         unified_incoming_viewing_keys
         unified_viewing_keys_r2
         unified_viewing_keys_pq
+        unified_viewing_keys_pq_invalid
         ironwood_v6_tx_hash
         zip_0221_v1
         zip_0221_v2
