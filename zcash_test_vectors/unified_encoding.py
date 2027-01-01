@@ -44,7 +44,7 @@ def encode_unified(items, hrp):
     has_p2pkh = False
     has_p2sh = False
     for item in sorted(items):
-        if item[1]:
+        if item[1] is not None:
             if hrp in R0_HRPS:
                 assert not is_must_understand(item[0]), \
                     "Revision 0 encoding must not contain MUST-understand metadata (typecode 0x%02X)" % item[0]
@@ -57,7 +57,7 @@ def encode_unified(items, hrp):
 
     # A UA/UVK MUST contain at least one non-metadata Item.
     assert any(
-        item[1] and not is_metadata(item[0]) for item in items
+        item[1] is not None and not is_metadata(item[0]) for item in items
     ), "UA/UVK must contain at least one non-metadata Item"
 
     encoded_items.append(padding(hrp))
